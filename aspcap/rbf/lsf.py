@@ -40,7 +40,7 @@ class DopplerLSF(SampledLSF):
     """One order of a Doppler ``GaussHermiteLsf`` (the APOGEE LSF), including its pixel integration and wings."""
 
     def __init__(self, lsf, order=0):
-        from doppler.lsf import ghlsf      # optional dependency
+        from doppler.lsf import ghlsf, unpack_ghlsf_params      # optional dependency
         pars = lsf.pars if np.ndim(lsf.pars) == 1 else lsf.pars[:, order]
 
         def response(observed, line):
@@ -48,10 +48,13 @@ class DopplerLSF(SampledLSF):
             offset = np.asarray(lsf.wave2pix(observed.ravel(), order=order), float) - center
             return np.reshape(ghlsf(offset[:, None], center, pars), line.shape)
 
-        super().__init__(response, lambda wave: np.interp(
-            wave, *(v[np.argsort(lsf.wave.reshape(len(lsf.wave), -1)[:, order])] for v in (
-                lsf.wave.reshape(len(lsf.wave), -1)[:, order],
-                np.asarray(lsf.sigma(xtype="Wave", order=order)).ravel()))))
+        unpacked = unpack_ghlsf_params(np.asarray(pars)) if not isinstance(pars, dict) else pars
+        grid = np.asarray(lsf.wave, float).reshape(len(lsf.wave), -1)[:, order]
+        pixels = np.asarray(lsf.wave2pix(grid, order=order), float)
+        width = np.polynomial.Polynomial(unpacked["GHcoefs"][0])(pixels + unpacked["Xoffset"])
+        width = np.abs(width * np.gradient(grid, pixels))          # core sigma in Angstrom
+        use = np.argsort(grid)
+        super().__init__(response, lambda wave: np.interp(wave, grid[use], width[use]))
 
 
 def _sharpen(kernel, sigma_pixels, floor=1e-4):
@@ -62,10 +65,11 @@ def _sharpen(kernel, sigma_pixels, floor=1e-4):
     return np.fft.irfft(np.fft.rfft(kernel, axis=1) * gauss / (gauss ** 2 + floor ** 2), n, axis=1)
 
 
-def observation_matrix(model_wave, obs_wave, lsf, model_resolution=40000.0, half_width=6.0, vrad=0.0):
+def observation_matrix(model_wave, obs_wave, lsf, model_resolution=40000.0, half_width=None, vrad=0.0):
     """Sparse (n_obs, n_model) matrix. ``model_wave`` must be uniform in log wavelength.
 
     ``vrad`` (km/s) is positive for lines shifted to longer wavelengths. The LSF is taken at the observed wavelength.
+    ``half_width`` is the kernel reach in sigma: 6 for a Gaussian, 18 otherwise because real LSFs have broad wings.
     """
     model_wave, obs_wave = np.asarray(model_wave, float), np.asarray(obs_wave, float)
     lnw = np.log(model_wave)
@@ -80,6 +84,7 @@ def observation_matrix(model_wave, obs_wave, lsf, model_resolution=40000.0, half
     if np.any(sigma[good] < intrinsic * (1 - 1e-6)):
         raise ValueError("The LSF is narrower than the model resolution")
     center = (np.log(safe / shift) - lnw[0]) / step
+    half_width = (6.0 if lsf.gaussian else 18.0) if half_width is None else half_width
     half = int(np.ceil(half_width * np.nanmax(sigma[good]))) + 2
     j = np.rint(center).astype(int)[:, None] + np.arange(-half, half + 1)
     delta = j - center[:, None]
