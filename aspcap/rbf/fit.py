@@ -192,3 +192,45 @@ def fit_spec1d(model, spectrum, lsf, start, *, order=4, vrad=0.0, model_resoluti
     flat = [v.T.ravel() for v in wide]
     return fit_spectrum(model, flat[0], flat[1], flat[2], None, start, mask=flat[3], segments=segments, order=order,
                         matrix=sparse.vstack(blocks).tocsr(), **options)
+
+
+class StartLibrary:
+    """Coarse library of model spectra for blind starting points: no prior knowledge of the star is needed.
+
+    ``labels`` (n, n_labels) are the library points, for example a subset of the grid nodes. Element offsets are zero. The
+    same library serves every spectrum with the same observation matrix.
+    """
+
+    def __init__(self, model, matrix, labels):
+        self.model, self.labels = model, np.asarray(labels, float)
+        self.spectra = np.array([matrix @ model.evaluate(p) for p in self.labels])
+
+    def best(self, wave, flux, error, *, segments, order=4, mask=None, n=3):
+        """The ``n`` library points of lowest chi-square, each with its own best continuum."""
+        wave, flux, error = (np.asarray(v, float) for v in (wave, flux, error))
+        good = np.isfinite(flux) & np.isfinite(error) & (error > 0)
+        if mask is not None:
+            good &= np.asarray(mask, bool)
+        good &= np.any([(wave >= lo) & (wave <= hi) for lo, hi in segments], axis=0)
+        design = chebyshev_basis(wave, segments, order)[good]
+        y, w = flux[good], 1 / error[good]
+        chi2 = np.empty(len(self.labels))
+        for k, f in enumerate(self.spectra[:, good]):
+            a = design * (f * w)[:, None]
+            coef, *_ = np.linalg.lstsq(a, y * w, rcond=None)
+            chi2[k] = ((y * w - a @ coef) ** 2).sum()
+        return self.labels[np.argsort(chi2)[:n]]
+
+
+def fit_blind(model, wave, flux, error, matrix, library, *, segments, order=4, mask=None, n_starts=3, **options):
+    """Labels-only fits from the best library points, then the full fit from the best of them (and from each region)."""
+    common = dict(segments=segments, order=order, mask=mask, matrix=matrix)
+    first = [fit_spectrum(model, wave, flux, error, None, s, fit_offsets=False, **common, **options)
+             for s in library.best(wave, flux, error, segments=segments, order=order, mask=mask, n=n_starts)]
+    best = min(first, key=lambda r: r.chi2)
+    final = fit_spectrum(model, wave, flux, error, None, best.labels, **common, **options)
+    others = [r for r in first if model.region_of(r.labels) is not model.region_of(best.labels)]
+    for r in others:
+        trial = fit_spectrum(model, wave, flux, error, None, r.labels, **common, **options)
+        final = min(final, trial, key=lambda q: q.chi2)
+    return final

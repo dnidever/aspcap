@@ -6,9 +6,9 @@ sampling and the continuum of the observed spectrum are applied on the fly.
 """
 
 from .continuum import chebyshev_basis, pseudo_continuum
-from .fit import FitResult, absolute_abundances, fit_spec1d, fit_spectrum
+from .fit import FitResult, StartLibrary, absolute_abundances, fit_blind, fit_spec1d, fit_spectrum
 from .lsf import GaussHermiteLSF, GaussianLSF, SampledLSF, kernel_matrix, observation_matrix
 from .model import PCABlock, RBFInterpolator, SpectralModel
 
-__all__ = ["FitResult", "GaussHermiteLSF", "GaussianLSF", "absolute_abundances", "fit_spec1d", "kernel_matrix", "PCABlock", "RBFInterpolator", "SampledLSF", "SpectralModel",
+__all__ = ["FitResult", "GaussHermiteLSF", "GaussianLSF", "absolute_abundances", "fit_spec1d", "kernel_matrix", "PCABlock", "RBFInterpolator", "SampledLSF", "SpectralModel", "StartLibrary", "fit_blind",
            "chebyshev_basis", "fit_spectrum", "observation_matrix", "pseudo_continuum"]
