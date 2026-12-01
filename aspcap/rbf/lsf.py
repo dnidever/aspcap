@@ -102,3 +102,25 @@ def observation_matrix(model_wave, obs_wave, lsf, model_resolution=40000.0, half
     kernel = kernel / kernel.sum(1, keepdims=True)
     rows = np.repeat(np.flatnonzero(inside), j.shape[1])
     return sparse.csr_matrix((kernel.ravel(), (rows, j[inside].ravel())), shape=(len(obs_wave), len(model_wave)))
+
+
+def kernel_matrix(kernels, wavelength, model_wave):
+    """Observation matrix from :class:`aspcap.lsf.MatchingKernels`, the validated apStar residual kernels.
+
+    ``wavelength`` is the array returned with the kernels. Its pixels must coincide with pixels of ``model_wave``, which
+    may be finer by an integer factor. Rows that failed the kernel validation, or that the model does not cover, are
+    empty, and the fit ignores them. The kernels must have been derived for the resolution of the model.
+    """
+    lnw = np.log(np.asarray(model_wave, float))
+    step = (lnw[-1] - lnw[0]) / (len(lnw) - 1)
+    position = (np.log(np.asarray(wavelength, float)) - lnw[0]) / step
+    center = np.rint(position).astype(int)
+    stride = int(np.rint(np.median(np.diff(position))))
+    if np.abs(position - center).max() > 0.01 or np.any(np.diff(center) != stride):
+        raise ValueError("The kernel wavelengths do not coincide with model pixels")
+    weights = np.asarray(kernels.weights, float)
+    half = weights.shape[1] // 2
+    j = center[:, None] + stride * np.arange(-half, half + 1)
+    use = np.asarray(kernels.valid, bool) & (j[:, 0] >= 0) & (j[:, -1] < len(lnw))
+    rows = np.repeat(np.flatnonzero(use), weights.shape[1])
+    return sparse.csr_matrix((weights[use].ravel(), (rows, j[use].ravel())), shape=(len(center), len(lnw)))

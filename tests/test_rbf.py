@@ -4,7 +4,8 @@ import unittest
 import numpy as np
 
 from aspcap import Spec1D
-from aspcap.rbf import (GaussianLSF, RBFInterpolator, SampledLSF, fit_spec1d, SpectralModel, chebyshev_basis, fit_spectrum, observation_matrix,
+from aspcap.lsf import derive_kernels, gaussian_sigma
+from aspcap.rbf import (GaussianLSF, RBFInterpolator, SampledLSF, fit_spec1d, kernel_matrix, SpectralModel, chebyshev_basis, fit_spectrum, observation_matrix,
                         pseudo_continuum)
 from aspcap.rbf.fit import absolute_abundances
 from aspcap.rbf.model import PCABlock
@@ -177,6 +178,26 @@ class RBFTest(unittest.TestCase):
         self.assertLess(abs(r.reduced_chi2 - 1), 0.35)
         self.assertLess(np.abs((r.offsets - offs) / r.offset_errors).max(), 4.5)
         self.assertFalse(r.used[10])
+
+    def test_matching_kernels_agree_with_the_direct_matrix(self):
+        """aspcap.lsf kernels (apStar sampling) and the one-step matrix are independent routes to the same answer."""
+        wave = WAVE[::2][:2 * (len(WAVE) // 4)]
+        sigma_pix = 1 / 22500 / 2.354820045 / np.log(wave[1] / wave[0])
+
+        def target(centers, offsets):
+            offsets = np.broadcast_to(offsets, (len(np.atleast_1d(centers)), np.shape(offsets)[-1]))
+            return np.exp(-0.5 * (offsets / sigma_pix) ** 2) / sigma_pix / np.sqrt(2 * np.pi)
+
+        kernels = derive_kernels(target, len(wave), [[0, len(wave) - 1]], gaussian_sigma(40000, np.log10(wave[1] / wave[0])))
+        a = kernel_matrix(kernels, wave, WAVE)
+        b = observation_matrix(WAVE, wave, GaussianLSF(resolution=22500))
+        s40 = 15210 / 40000 / 2.354820045
+        line = 1 - 0.5 * np.exp(-0.5 * ((WAVE - 15210.03) / np.hypot(0.1, s40)) ** 2)
+        ok = np.diff(a.indptr) > 0
+        self.assertGreater(ok.mean(), 0.8)
+        self.assertLess(np.abs((a @ line - b @ line)[ok]).max(), 0.005)
+        with self.assertRaisesRegex(ValueError, "coincide"):
+            kernel_matrix(kernels, wave * (1 + 2e-6), WAVE)
 
     def test_wrong_wavelength_frame_is_rejected(self):
         obs, flux, err, labels, _ = self.simulate()
