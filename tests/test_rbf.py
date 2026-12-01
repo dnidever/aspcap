@@ -3,9 +3,11 @@ import unittest
 
 import numpy as np
 
-from aspcap.rbf import (GaussianLSF, RBFInterpolator, SpectralModel, chebyshev_basis, fit_spectrum, observation_matrix,
+from aspcap import Spec1D
+from aspcap.rbf import (GaussianLSF, RBFInterpolator, SampledLSF, fit_spec1d, SpectralModel, chebyshev_basis, fit_spectrum, observation_matrix,
                         pseudo_continuum)
 from aspcap.rbf.fit import absolute_abundances
+from aspcap.rbf.model import PCABlock
 
 LABELS = ("C", "N", "alpha", "M", "logg", "Teff")
 LOWER = np.array([-1.5, -0.5, -0.75, -2.5, -0.5, 3000.0])
@@ -43,18 +45,23 @@ def toy_model(n=700, n_resp=250, seed=1):
         resp.append(np.concatenate([np.array([r[0] for r in row]), np.array([r[1] for r in row])]))
     resp = np.array(resp)
     mean = core.mean(0)
-    basis = np.linalg.svd(core - mean, full_matrices=False)[2][:60]
-    rb = np.linalg.svd(resp.reshape(-1, len(WAVE)), full_matrices=False)[2][:40]
+    basis = np.linalg.svd(core - mean, full_matrices=False)[2][:60][None]
+    rb = np.array([np.linalg.svd(resp[:, i], full_matrices=False)[2][:40] for i in range(6)])
     s = np.ones(6)
-    bins = [(3000.0, 4250.0), (4250.0, 5500.0)]
     parts = []
-    for lo, hi in bins:
+    for lo, hi in [(3000.0, 4250.0), (4250.0, 5500.0)]:
         t = LOWER[5] + z[:, 5] * (UPPER[5] - LOWER[5])
         m = (t > lo - 300) & (t < hi + 300)
-        parts.append((lo, hi, RBFInterpolator.fit(z[m], (core[m] - mean) @ basis.T, s)))
+        f = RBFInterpolator.fit(z[m], core[m], s)         # full-spectrum weights, projected like the real build
+        parts.append((lo, hi, PCABlock.from_weights(f.nodes, f.weights, s, f.center, f.span, basis, mean[None])))
+    f = RBFInterpolator.fit(zr, resp.reshape(n_resp, -1), s)
+    pair_values = np.array([0.05 * np.outer([1, p[0], p[1]], np.exp(-0.5 * ((WAVE - 15220) / 5) ** 2)) for p in zr])
+    g = RBFInterpolator.fit(zr, pair_values.reshape(n_resp, -1), s)
+    pb = np.linalg.svd(np.exp(-0.5 * ((WAVE - 15220) / 5) ** 2)[None], full_matrices=False)[2][None].repeat(3, 0)
     region = dict(name="all", d_range=(-np.inf, np.inf), bins=parts,
-                  resp=RBFInterpolator.fit(zr, (resp @ rb.T).reshape(n_resp, -1), s), pair=None)
-    return SpectralModel(WAVE, LABELS, LOWER, UPPER, ELEMENTS, [region], mean, basis, rb)
+                  resp=PCABlock.from_weights(f.nodes, f.weights, s, f.center, f.span, rb),
+                  pair=PCABlock.from_weights(g.nodes, g.weights, s, g.center, g.span, pb))
+    return SpectralModel(WAVE, LABELS, LOWER, UPPER, ELEMENTS, [region], (("Mg", "Fe"), ("Mg", "Ce"), ("Fe", "Ce")))
 
 
 class RBFTest(unittest.TestCase):
@@ -98,6 +105,25 @@ class RBFTest(unittest.TestCase):
             num = (self.model.evaluate(labels, offs + e) - self.model.evaluate(labels, offs - e)) / 2e-4
             np.testing.assert_allclose(do[k], num, atol=1e-5)
 
+    def test_compressed_model_reproduces_the_input_spectra(self):
+        """Away from the edges the model must match the function it was built from (core, responses, no pairs)."""
+        rng = np.random.default_rng(9)
+        region = dict(self.model.regions[0], pair=None)
+        err = []
+        for _ in range(30):
+            z = 0.3 + 0.4 * rng.random(6)
+            o = rng.uniform(-0.3, 0.3, 3)
+            got = self.model.evaluate(LOWER + z * (UPPER - LOWER), o, region=region)
+            err.append(np.abs(got - np.exp(lines(z, o))).max())
+        self.assertLess(np.median(err), 0.01)
+
+    def test_pair_terms_are_bilinear(self):
+        p = LOWER + 0.45 * (UPPER - LOWER)
+        no = dict(self.model.regions[0], pair=None)
+        o = np.array([0.3, 0.2, 0.0])
+        ratio = np.log(self.model.evaluate(p, o) / self.model.evaluate(p, o, region=no))
+        np.testing.assert_allclose(ratio, 0.06 * 0.05 * np.exp(-0.5 * ((WAVE - 15220) / 5) ** 2), atol=1e-8)
+
     def test_teff_bins_are_continuous(self):
         z = np.array([.4, .3, .6, .5, .45, 0])
         t = np.arange(4150, 4351, 2.0)
@@ -125,6 +151,38 @@ class RBFTest(unittest.TestCase):
     def test_lsf_sharper_than_model_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "narrower"):
             observation_matrix(WAVE, np.array([15200.0]), GaussianLSF(resolution=60000))
+
+    def test_non_gaussian_lsf_removes_the_model_resolution(self):
+        """Core + wing LSF: the answer must equal the same LSF applied to an unbroadened line."""
+        s40, obs = 15230 / 40000 / 2.35482, np.arange(15215, 15245, 0.21)
+        parts = [(0.8, 0.29), (0.2, 0.6)]
+
+        def response(x, line):
+            return sum(a / s * np.exp(-0.5 * ((x - line) / s) ** 2) for a, s in parts)
+
+        lsf = SampledLSF(response, lambda w: np.full(np.shape(w), 0.37))
+        model = 1 - 0.5 * np.exp(-0.5 * ((WAVE - 15230) / np.hypot(0.25, s40)) ** 2)
+        want = 1 - sum(a * 0.5 * np.hypot(0.25, s40) / np.hypot(0.25, s) * np.exp(
+            -0.5 * ((obs - 15230) / np.hypot(0.25, s)) ** 2) for a, s in parts)
+        np.testing.assert_allclose(observation_matrix(WAVE, obs, lsf) @ model, want, atol=1e-3)
+
+    def test_spec1d_orders(self):
+        obs, flux, err, labels, offs = self.simulate()
+        n = len(obs) // 2
+        flux = flux.copy()
+        flux[10] = np.nan
+        sp = Spec1D([flux[:n], flux[n:]], [err[:n], err[n:]], [obs[:n], obs[n:]])
+        r = fit_spec1d(self.model, sp, GaussianLSF(resolution=22500), labels, order=2, max_iterations=40)
+        self.assertTrue(np.isfinite(r.chi2))
+        self.assertLess(abs(r.reduced_chi2 - 1), 0.35)
+        self.assertLess(np.abs((r.offsets - offs) / r.offset_errors).max(), 4.5)
+        self.assertFalse(r.used[10])
+
+    def test_wrong_wavelength_frame_is_rejected(self):
+        obs, flux, err, labels, _ = self.simulate()
+        model = SpectralModel(WAVE, LABELS, LOWER, UPPER, ELEMENTS, self.model.regions, self.model.pairs, dict(frame="vacuum"))
+        with self.assertRaisesRegex(ValueError, "vacuum"):
+            fit_spec1d(model, Spec1D(flux, err, obs, wavevac=False), GaussianLSF(resolution=22500), labels)
 
     def test_velocity_shifts_lines(self):
         obs = np.arange(15175, 15290, 0.2)

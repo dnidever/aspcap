@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
+from scipy import sparse
 
 from .continuum import chebyshev_basis
 from .lsf import observation_matrix
@@ -32,12 +33,12 @@ class FitResult:
 def _solve_continuum(y, w, f, design):
     """Best multiplicative continuum coefficients for a model f (weighted linear least squares)."""
     a = design * f[:, None] * w[:, None]
-    coef, *_ = np.linalg.lstsq(a, y * w, rcond=None)
+    coef, *_ = np.linalg.lstsq(a, np.where(w > 0, y, 0) * w, rcond=None)
     return design @ coef
 
 
 def fit_spectrum(model, wave, flux, error, lsf, start, *, offsets0=None, segments=None, order=4, mask=None,
-                 fit_offsets=True, vrad=0.0, max_iterations=20, tol=1e-3, offset_bound=1.0,
+                 fit_offsets=True, vrad=0.0, matrix=None, max_iterations=20, tol=1e-3, offset_bound=1.0,
                  model_resolution=40000.0, region=None, label_priors=None):
     """Fit labels, element offsets and continuum of one spectrum.
 
@@ -55,7 +56,10 @@ def fit_spectrum(model, wave, flux, error, lsf, start, *, offsets0=None, segment
     segments = segments or [(wave[good].min(), wave[good].max())]
     good &= np.any([(wave >= lo) & (wave <= hi) for lo, hi in segments], axis=0)
     w = np.where(good, 1 / np.where(good, error, 1), 0.0)
-    matrix = observation_matrix(model.wavelength, wave, lsf, model_resolution, vrad=vrad)
+    if matrix is None:
+        matrix = observation_matrix(model.wavelength, wave, lsf, model_resolution, vrad=vrad)
+    good &= np.diff(matrix.indptr) > 0              # pixels that the model covers
+    w = np.where(good, 1 / np.where(good, error, 1), 0.0)
     design = chebyshev_basis(wave, segments, order)
     labels = np.asarray(start, float).copy()
     offsets = np.zeros(len(model.elements)) if offsets0 is None else np.asarray(offsets0, float).copy()
@@ -74,7 +78,7 @@ def fit_spectrum(model, wave, flux, error, lsf, start, *, offsets0=None, segment
             model.evaluate(labels, offsets, region=region), None, None)
         fo = matrix @ f
         cont = _solve_continuum(flux, w, fo, design)
-        r = np.where(good, (flux - cont * fo) * w, 0.0)
+        r = np.where(good, (np.where(good, flux, 0) - cont * fo) * w, 0.0)
         pen = (labels - prior_mean) * prior_w
         chi2 = (r ** 2).sum() + (pen ** 2).sum()
         if not want:
@@ -157,3 +161,25 @@ def absolute_abundances(model, result, alpha_elements=("Mg", "Si", "S", "Ca", "T
         value = v @ np.r_[result.labels, result.offsets]
         out[el] = (value, np.sqrt(max(v @ result.covariance @ v, 0)))
     return out
+
+
+def fit_spec1d(model, spectrum, lsf, start, *, order=4, vrad=0.0, model_resolution=40000.0, **options):
+    """Fit an :class:`aspcap.Spec1D` (any number of orders). One continuum polynomial per order.
+
+    ``lsf`` is one LSF for all orders or a sequence with one per order. Wavelengths must be in the model's frame.
+    The spectrum may be raw or normalized: the fitted continuum multiplies the model in either case.
+    """
+    if "frame" in model.attrs and spectrum.wavevac is not None and spectrum.wavevac != (model.attrs["frame"] == "vacuum"):
+        raise ValueError(f"The model is in {model.attrs['frame']} wavelengths and the spectrum is not")
+    if spectrum.err is None:
+        raise ValueError("The spectrum has no uncertainties")
+    wide = [np.asarray(v).reshape(spectrum.npix, spectrum.norder) for v in (spectrum.wave, spectrum.flux, spectrum.err, spectrum.valid)]
+    blocks, segments = [], []
+    for k in range(spectrum.norder):
+        one = lsf[k] if isinstance(lsf, (list, tuple)) else lsf
+        blocks.append(observation_matrix(model.wavelength, wide[0][:, k], one, model_resolution, vrad=vrad))
+        w = wide[0][:, k][wide[3][:, k]]
+        segments.append((w.min(), w.max()))
+    flat = [v.T.ravel() for v in wide]
+    return fit_spectrum(model, flat[0], flat[1], flat[2], None, start, mask=flat[3], segments=segments, order=order,
+                        matrix=sparse.vstack(blocks).tocsr(), **options)

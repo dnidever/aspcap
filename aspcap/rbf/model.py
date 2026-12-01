@@ -78,6 +78,58 @@ class RBFInterpolator:
         return cls(*(data[f"{prefix}_{k}"] for k in ("nodes", "weights", "scales", "center", "span")))
 
 
+class PCABlock:
+    """RBF of PCA coefficients for a stack of spectra: values[i] = coefficients[i] @ basis[i] (+ mean[i])."""
+
+    def __init__(self, rbf, basis, mean=None):
+        self.rbf, self.basis = rbf, np.asarray(basis)
+        self.mean = None if mean is None else np.asarray(mean)
+
+    @classmethod
+    def from_weights(cls, nodes, weights, scales, center, span, spectra_basis, mean=None):
+        """Project full-spectrum RBF weights (n + tail, n_stack * npix) on the bases (n_stack, k, npix).
+
+        The projection is linear, so this is exact up to the PCA truncation. A mean is removed from the constant term.
+        """
+        basis = np.asarray(spectra_basis)
+        ns, k, npix = basis.shape
+        out = np.empty((len(weights), ns * k))
+        for i in range(ns):
+            out[:, i * k:(i + 1) * k] = np.asarray(weights[:, i * npix:(i + 1) * npix], np.float64) @ basis[i].T
+            if mean is not None:
+                out[len(nodes), i * k:(i + 1) * k] -= np.asarray(mean[i]) @ basis[i].T
+        return cls(RBFInterpolator(nodes, out, scales, center, span), basis, mean)
+
+    def coefficients(self, z):
+        ns, k = self.basis.shape[:2]
+        c, dc = self.rbf(z, True)
+        return c.reshape(ns, k), dc.reshape(-1, ns, k)
+
+    def combine(self, amplitude, c, dc):
+        """sum_i amplitude[i] * values[i], its label gradient, without forming the individual spectra."""
+        flat = (amplitude[:, None] * c).ravel() @ self.basis.reshape(-1, self.basis.shape[-1])
+        grad = (amplitude[:, None] * dc).reshape(len(dc), -1) @ self.basis.reshape(-1, self.basis.shape[-1])
+        if self.mean is not None:
+            flat = flat + amplitude @ self.mean
+        return flat, grad
+
+    def values(self, c):
+        v = np.einsum("ik,ikp->ip", c, self.basis)
+        return v if self.mean is None else v + self.mean
+
+    def arrays(self, prefix):
+        out = self.rbf.arrays(prefix)
+        out[f"{prefix}_basis"] = self.basis
+        if self.mean is not None:
+            out[f"{prefix}_mean"] = self.mean
+        return out
+
+    @classmethod
+    def from_arrays(cls, data, prefix):
+        return cls(RBFInterpolator.from_arrays(data, prefix), data[f"{prefix}_basis"],
+                   data[f"{prefix}_mean"] if f"{prefix}_mean" in data else None)
+
+
 class SpectralModel:
     """Normalized high-resolution flux as a function of labels and element offsets.
 
@@ -88,13 +140,11 @@ class SpectralModel:
     bins that are blended smoothly. The C/O = 1 kink is a region boundary and is never interpolated across.
     """
 
-    def __init__(self, wavelength, labels, lower, upper, elements, regions, core_mean, core_basis,
-                 resp_basis, pairs=(), attrs=None):
+    def __init__(self, wavelength, labels, lower, upper, elements, regions, pairs=(), attrs=None):
         self.wavelength = np.asarray(wavelength, float)
         self.labels, self.elements = tuple(labels), tuple(elements)
         self.lower, self.upper = np.asarray(lower, float), np.asarray(upper, float)
-        self.regions = regions          # list of dicts: name, d_range, bins [(lo, hi, core)], resp, pair
-        self.core_mean, self.core_basis, self.resp_basis = core_mean, core_basis, resp_basis
+        self.regions = regions          # list of dicts: name, d_range, bins [(lo, hi, core)], resp, pair (PCABlocks)
         self.pairs = tuple(tuple(p) for p in pairs)
         self.pair_index = [(self.elements.index(a), self.elements.index(b)) for a, b in self.pairs]
         self.attrs = dict(attrs or {})
@@ -134,47 +184,42 @@ class SpectralModel:
         z, span = self.normalize(labels), self.upper - self.lower
         it = self.labels.index("Teff")
         w, dw = self._bin_weights(labels[it], region["bins"])
-        coef, dcoef = 0.0, 0.0
+        logf, dlog = 0.0, 0.0
         for k, (_, _, core) in enumerate(region["bins"]):
             if w[k] <= 0 and dw[k] == 0:
                 continue
-            c, dc = core(z, True)
-            coef = coef + w[k] * c
-            extra = np.zeros_like(dc)
-            extra[it] = dw[k] * span[it] * c
-            dcoef = dcoef + w[k] * dc + extra
-        logf = self.core_mean + coef @ self.core_basis
+            v, g = core.combine(np.ones(1), *core.coefficients(z))
+            logf, dlog = logf + w[k] * v, dlog + w[k] * g
+            if dw[k] != 0:
+                dlog[it] += dw[k] * span[it] * v
         offsets = np.zeros(len(self.elements)) if offsets is None else np.asarray(offsets, float)
-        ne, nk = len(self.elements), len(self.resp_basis)
-        resp, dresp = region["resp"](z, True)
-        resp, dresp = resp.reshape(2 * ne, nk), dresp.reshape(6, 2 * ne, nk)
-        amp = np.concatenate([offsets, 0.5 * offsets ** 2])
-        rc = amp @ resp
-        drc = np.einsum("i,kij->kj", amp, dresp)
-        grad_o = resp[:ne] + offsets[:, None] * resp[ne:]
-        pair = region.get("pair")
-        if pair is not None and self.pairs:
-            p, dp = pair(z, True)
-            np_, p, dp = len(self.pairs), p.reshape(len(self.pairs), nk), dp.reshape(6, len(self.pairs), nk)
-            prod = np.array([offsets[a] * offsets[b] for a, b in self.pair_index])
-            rc = rc + prod @ p
-            drc = drc + np.einsum("i,kij->kj", prod, dp)
-            grad_o = grad_o.copy()
+        ne = len(self.elements)
+        resp = region["resp"]
+        rc, drc = resp.coefficients(z)
+        add, dadd = resp.combine(np.concatenate([offsets, 0.5 * offsets ** 2]), rc, drc)
+        logf, dlog = logf + add, dlog + dadd
+        pair = region.get("pair") if self.pairs else None
+        if pair is not None:
+            pc, dpc = pair.coefficients(z)
+            add, dadd = pair.combine(np.array([offsets[a] * offsets[b] for a, b in self.pair_index]), pc, dpc)
+            logf, dlog = logf + add, dlog + dadd
+        flux = np.exp(logf)
+        if not derivative:
+            return flux
+        values = resp.values(rc)
+        grad_o = values[:ne] + offsets[:, None] * values[ne:]
+        if pair is not None:
+            p = pair.values(pc)
             for q, (a, b) in enumerate(self.pair_index):
                 grad_o[a] += offsets[b] * p[q]
                 grad_o[b] += offsets[a] * p[q]
-        flux = np.exp(logf + rc @ self.resp_basis)
-        if not derivative:
-            return flux
-        dlabels = (dcoef @ self.core_basis + drc @ self.resp_basis) / span[:, None]
-        return flux, dlabels * flux, (grad_o @ self.resp_basis) * flux
+        return flux, dlog / span[:, None] * flux, grad_o * flux
 
     # ---- storage --------------------------------------------------------------------------------
     def save(self, path):
         path = Path(path)
         path.mkdir(parents=True, exist_ok=True)
-        np.savez(path / "bases.npz", wavelength=self.wavelength, core_mean=self.core_mean,
-                 core_basis=self.core_basis, resp_basis=self.resp_basis)
+        np.savez(path / "wavelength.npz", wavelength=self.wavelength)
         meta = dict(labels=self.labels, elements=self.elements, lower=self.lower.tolist(), upper=self.upper.tolist(),
                     pairs=self.pairs, attrs=self.attrs, regions=[])
         for i, r in enumerate(self.regions):
@@ -192,13 +237,12 @@ class SpectralModel:
     def load(cls, path):
         path = Path(path)
         meta = json.loads((path / "model.json").read_text())
-        base = np.load(path / "bases.npz")
+        base = np.load(path / "wavelength.npz")
         regions = []
         for i, r in enumerate(meta["regions"]):
             data = np.load(path / f"region{i}.npz")
-            bins = [(lo, hi, RBFInterpolator.from_arrays(data, f"core{k}")) for k, (lo, hi) in enumerate(r["bins"])]
-            regions.append(dict(name=r["name"], d_range=r["d_range"], bins=bins,
-                                resp=RBFInterpolator.from_arrays(data, "resp"),
-                                pair=RBFInterpolator.from_arrays(data, "pair") if r["pair"] else None))
+            bins = [(lo, hi, PCABlock.from_arrays(data, f"core{k}")) for k, (lo, hi) in enumerate(r["bins"])]
+            regions.append(dict(name=r["name"], d_range=r["d_range"], bins=bins, resp=PCABlock.from_arrays(data, "resp"),
+                                pair=PCABlock.from_arrays(data, "pair") if r["pair"] else None))
         return cls(base["wavelength"], meta["labels"], meta["lower"], meta["upper"], meta["elements"], regions,
-                   base["core_mean"], base["core_basis"], base["resp_basis"], meta["pairs"], meta["attrs"])
+                   meta["pairs"], meta["attrs"])
