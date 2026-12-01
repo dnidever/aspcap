@@ -107,14 +107,16 @@ class PCABlock:
 
     def combine(self, amplitude, c, dc):
         """sum_i amplitude[i] * values[i], its label gradient, without forming the individual spectra."""
-        flat = (amplitude[:, None] * c).ravel() @ self.basis.reshape(-1, self.basis.shape[-1])
-        grad = (amplitude[:, None] * dc).reshape(len(dc), -1) @ self.basis.reshape(-1, self.basis.shape[-1])
+        basis = self.basis.reshape(-1, self.basis.shape[-1])
+        stack = np.vstack([(amplitude[:, None] * c).ravel()[None], (amplitude[:, None] * dc).reshape(len(dc), -1)])
+        out = stack.astype(basis.dtype) @ basis            # coefficients are summed in double precision before this
+        flat, grad = out[0].astype(float), out[1:].astype(float)
         if self.mean is not None:
             flat = flat + amplitude @ self.mean
         return flat, grad
 
     def values(self, c):
-        v = np.einsum("ik,ikp->ip", c, self.basis)
+        v = np.matmul(c[:, None].astype(self.basis.dtype), self.basis)[:, 0].astype(float)
         return v if self.mean is None else v + self.mean
 
     def arrays(self, prefix):
