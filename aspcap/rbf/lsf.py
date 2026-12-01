@@ -98,8 +98,9 @@ def observation_matrix(model_wave, obs_wave, lsf, model_resolution=40000.0, half
         kernel = lsf.response(np.broadcast_to(safe[:, None], line.shape), line)
         kernel = _sharpen(kernel, np.full(len(safe), intrinsic))
     inside = good & (j[:, 0] >= 0) & (j[:, -1] < len(model_wave))
-    kernel = kernel[inside]
-    kernel = kernel / kernel.sum(1, keepdims=True)
+    total = kernel.sum(1)
+    inside &= np.isfinite(total) & (total > 0)                    # the LSF is undefined in chip gaps
+    kernel = kernel[inside] / total[inside, None]
     rows = np.repeat(np.flatnonzero(inside), j.shape[1])
     return sparse.csr_matrix((kernel.ravel(), (rows, j[inside].ravel())), shape=(len(obs_wave), len(model_wave)))
 
