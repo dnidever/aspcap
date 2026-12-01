@@ -4,8 +4,9 @@ import unittest
 import numpy as np
 
 from aspcap import Spec1D
+from aspcap.airvac import airtovac, vactoair
 from aspcap.lsf import derive_kernels, gaussian_sigma
-from aspcap.rbf import (GaussianLSF, RBFInterpolator, SampledLSF, fit_spec1d, kernel_matrix, SpectralModel, chebyshev_basis, fit_spectrum, observation_matrix,
+from aspcap.rbf import (GaussHermiteLSF, GaussianLSF, RBFInterpolator, SampledLSF, fit_spec1d, kernel_matrix, SpectralModel, chebyshev_basis, fit_spectrum, observation_matrix,
                         pseudo_continuum)
 from aspcap.rbf.fit import absolute_abundances
 from aspcap.rbf.model import PCABlock
@@ -199,11 +200,34 @@ class RBFTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "coincide"):
             kernel_matrix(kernels, wave * (1 + 2e-6), WAVE)
 
-    def test_wrong_wavelength_frame_is_rejected(self):
+    def test_air_wavelengths_are_converted(self):
         obs, flux, err, labels, _ = self.simulate()
         model = SpectralModel(WAVE, LABELS, LOWER, UPPER, ELEMENTS, self.model.regions, self.model.pairs, dict(frame="vacuum"))
-        with self.assertRaisesRegex(ValueError, "vacuum"):
-            fit_spec1d(model, Spec1D(flux, err, obs, wavevac=False), GaussianLSF(resolution=22500), labels)
+        fit = lambda wave, vac: fit_spec1d(model, Spec1D(flux, err, wave, wavevac=vac), GaussianLSF(resolution=22500), labels,
+                                           order=2, max_iterations=40)
+        air = Spec1D(flux, err, vactoair(obs), wavevac=False)
+        a, b = fit(obs, True), fit(air.wave, False)
+        np.testing.assert_allclose(a.offsets, b.offsets, atol=1e-4)
+        np.testing.assert_array_equal(air.wave, vactoair(obs))
+        with self.assertRaisesRegex(ValueError, "wavevac"):
+            fit(obs, None)
+
+    def test_airvac(self):
+        self.assertAlmostEqual(float(airtovac(6056.125)), 6057.8019, places=3)      # krypton line of the IDL documentation
+        w = np.array([1500.0, 15740.716, 16718.957])
+        np.testing.assert_allclose(vactoair(airtovac(w)), w, atol=1e-9)
+        self.assertAlmostEqual(float(airtovac(15740.716)), 15745.017, places=2)
+
+    def test_gauss_hermite_gaussian_limit(self):
+        """With only the core term the APOGEE LSF is a pixel-integrated Gaussian."""
+        wave = np.linspace(15290, 15160, 1000)                          # decreasing, like apVisit
+        pars = np.r_[1.0, 0.0, 0, 0, 2.0, 1, 2, 0, 0, 0.0, 5.0]         # binsize Xoffset Horder Porder sigma | wings off
+        lsf = GaussHermiteLSF(pars, wave)
+        step = abs(wave[1] - wave[0])
+        self.assertAlmostEqual(float(lsf.sigma(np.array([15230.0]))[0]), 2 * step, places=6)
+        x = np.array([15230.0, 15230.0 + 2 * step])
+        r = lsf.response(x, np.full(2, 15230.0))
+        self.assertAlmostEqual(r[1] / r[0], np.exp(-0.5 / (1 + 1 / 48)), places=2)
 
     def test_velocity_shifts_lines(self):
         obs = np.arange(15175, 15290, 0.2)

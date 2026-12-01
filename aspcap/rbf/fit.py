@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import sparse
 
+from ..airvac import airtovac, vactoair
 from .continuum import chebyshev_basis
 from .lsf import observation_matrix
 
@@ -166,14 +167,22 @@ def absolute_abundances(model, result, alpha_elements=("Mg", "Si", "S", "Ca", "T
 def fit_spec1d(model, spectrum, lsf, start, *, order=4, vrad=0.0, model_resolution=40000.0, **options):
     """Fit an :class:`aspcap.Spec1D` (any number of orders). One continuum polynomial per order.
 
-    ``lsf`` is one LSF for all orders or a sequence with one per order. Wavelengths must be in the model's frame.
+    ``lsf`` is one LSF for all orders or a sequence with one per order. Air and vacuum wavelengths are converted to the
+    model's frame (without changing the spectrum); a wavelength-dependent LSF must use the model's frame too.
     The spectrum may be raw or normalized: the fitted continuum multiplies the model in either case.
     """
-    if "frame" in model.attrs and spectrum.wavevac is not None and spectrum.wavevac != (model.attrs["frame"] == "vacuum"):
-        raise ValueError(f"The model is in {model.attrs['frame']} wavelengths and the spectrum is not")
+    wave = np.asarray(spectrum.wave, float)
+    frame = model.attrs.get("frame")
+    if frame is not None:
+        if spectrum.wavevac is None:
+            raise ValueError("Set the spectrum's wavevac: the model is in " + frame + " wavelengths")
+        if frame == "vacuum" and not spectrum.wavevac:
+            wave = airtovac(wave)
+        elif frame == "air" and spectrum.wavevac:
+            wave = vactoair(wave)
     if spectrum.err is None:
         raise ValueError("The spectrum has no uncertainties")
-    wide = [np.asarray(v).reshape(spectrum.npix, spectrum.norder) for v in (spectrum.wave, spectrum.flux, spectrum.err, spectrum.valid)]
+    wide = [np.asarray(v).reshape(spectrum.npix, spectrum.norder) for v in (wave, spectrum.flux, spectrum.err, spectrum.valid)]
     blocks, segments = [], []
     for k in range(spectrum.norder):
         one = lsf[k] if isinstance(lsf, (list, tuple)) else lsf

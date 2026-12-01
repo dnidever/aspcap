@@ -7,6 +7,7 @@ and by Fourier division for any other shape.
 
 import numpy as np
 from scipy import sparse
+from scipy.interpolate import PchipInterpolator
 
 SIGMA_PER_FWHM = 1 / np.sqrt(8 * np.log(2))
 C_KMS = 299792.458
@@ -36,25 +37,41 @@ class SampledLSF:
         self.response, self.sigma = response, sigma
 
 
-class DopplerLSF(SampledLSF):
-    """One order of a Doppler ``GaussHermiteLsf`` (the APOGEE LSF), including its pixel integration and wings."""
+class GaussHermiteLSF(SampledLSF):
+    """APOGEE Gauss-Hermite LSF of one order, from the packed parameters in an apVisit (or Doppler's ``lsf.pars``).
 
-    def __init__(self, lsf, order=0):
-        from doppler.lsf import ghlsf, unpack_ghlsf_params      # optional dependency
-        pars = lsf.pars if np.ndim(lsf.pars) == 1 else lsf.pars[:, order]
+    ``wave`` is the wavelength of every native pixel, in the frame of the observation. The profile includes the pixel
+    integration and the Gaussian wings. It uses ASPCAP's own evaluator, so Doppler is not needed.
+    """
+
+    def __init__(self, parameters, wave):
+        from .._apstar_lsf import evaluate_apogee_gh
+        from .._lsf_parameters import unpack_parameters
+        parameters, wave = np.asarray(parameters, float), np.asarray(wave, float)
+        pixel = np.flatnonzero(np.isfinite(wave) & (wave > 0))
+        pixel = pixel[np.argsort(wave[pixel])]
+        grid = wave[pixel]
+        to_pixel = PchipInterpolator(grid, pixel.astype(float), extrapolate=True)
+        coef = unpack_parameters(parameters)
+        core = np.polynomial.polynomial.polyval(pixel + coef["Xoffset"], np.asarray(coef["GHcoefs"])[0])
+        width = np.abs(core * np.gradient(grid, pixel.astype(float)))
 
         def response(observed, line):
-            center = np.asarray(lsf.wave2pix(line.ravel(), order=order), float)
-            offset = np.asarray(lsf.wave2pix(observed.ravel(), order=order), float) - center
-            return np.reshape(ghlsf(offset[:, None], center, pars), line.shape)
+            center = to_pixel(line.ravel())
+            offset = to_pixel(observed.ravel()) - center
+            out = np.zeros(center.shape)
+            near = (np.abs(offset) < 200) & (center >= pixel.min() - 50) & (center <= pixel.max() + 50)
+            if near.any():
+                out[near] = np.ravel(evaluate_apogee_gh(offset[near][:, None], center[near], parameters))
+            return out.reshape(line.shape)
 
-        unpacked = unpack_ghlsf_params(np.asarray(pars)) if not isinstance(pars, dict) else pars
-        grid = np.asarray(lsf.wave, float).reshape(len(lsf.wave), -1)[:, order]
-        pixels = np.asarray(lsf.wave2pix(grid, order=order), float)
-        width = np.polynomial.Polynomial(unpacked["GHcoefs"][0])(pixels + unpacked["Xoffset"])
-        width = np.abs(width * np.gradient(grid, pixels))          # core sigma in Angstrom
-        use = np.argsort(grid)
-        super().__init__(response, lambda wave: np.interp(wave, grid[use], width[use]))
+        super().__init__(response, lambda w: np.interp(w, grid, width))
+
+    @classmethod
+    def from_doppler(cls, lsf, order=0):
+        """Take the parameters and wavelengths out of a Doppler ``GaussHermiteLsf`` object."""
+        pars, wave = np.asarray(lsf.pars), np.asarray(lsf.wave)
+        return cls(pars if pars.ndim == 1 else pars[:, order], wave if wave.ndim == 1 else wave[:, order])
 
 
 def _sharpen(kernel, sigma_pixels, floor=1e-4):
