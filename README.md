@@ -24,6 +24,17 @@ ASPCAP (the APOGEE Stellar Parameters and Chemical Abundances Pipeline) compares
 
 See the [DR17 ASPCAP description](https://www.sdss4.org/dr17/irspec/aspcap/) for the survey workflow and its grid-dependent choices.
 
+### Matching the instrumental LSF
+
+`aspcap.lsf` derives wavelength-dependent additional convolution kernels to
+match a Gaussian-preconvolved synthetic grid to a selected apStar flux row.
+It reads the new APOGEE DRP `LSF TABLE` directly, without importing DRP or Doppler,
+and provides validation masks, diagnostic plots and FERRE `LSF=12` export.
+The synthetic grid must use exactly the same wavelength array and declared
+Gaussian broadening. See [LSF matching](docs/lsf-matching.rst) and
+[the runnable example](examples/derive_grid_kernel.py). The production Gaussian
+width is still under evaluation; `Grid.fit` does not apply this matching automatically.
+
 ### What this package currently provides
 
 This HGE package provides Spec1D objects, external continuum estimators, a Grid interface for FERRE interpolation and fits with multiple free labels, and fit_abundance plus a command-line interface for individual-element fits. A global fit can be performed with Grid.fit using a suitable supplied grid. Pipeline now coordinates normalization, global fitting, and the configured element fits for one prepared spectrum. Grids, starting parameters, and continuum settings are supplied explicitly; apStar FITS and prepared CSV readers are provided, while automatic survey grid selection is not. Batch methods process lists of spectra.

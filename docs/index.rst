@@ -57,6 +57,7 @@ See :doc:`element-windows` for the formats and legacy readers.
    hge-giant-grid
    pca-compression
    lsf
+   lsf-matching
    continuum
    initial-estimates
    global-fitting
