@@ -1,0 +1,159 @@
+"""Bounded Levenberg-Marquardt fit of labels, element abundances and continuum coefficients to one spectrum."""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from .continuum import chebyshev_basis
+from .lsf import observation_matrix
+
+
+@dataclass
+class FitResult:
+    labels: np.ndarray
+    label_errors: np.ndarray
+    offsets: np.ndarray
+    offset_errors: np.ndarray
+    covariance: np.ndarray
+    chi2: float
+    npix: int
+    iterations: int
+    converged: bool
+    at_bound: tuple
+    model: np.ndarray
+    continuum: np.ndarray
+    used: np.ndarray
+
+    @property
+    def reduced_chi2(self):
+        return self.chi2 / max(self.npix - len(self.labels) - len(self.offsets), 1)
+
+
+def _solve_continuum(y, w, f, design):
+    """Best multiplicative continuum coefficients for a model f (weighted linear least squares)."""
+    a = design * f[:, None] * w[:, None]
+    coef, *_ = np.linalg.lstsq(a, y * w, rcond=None)
+    return design @ coef
+
+
+def fit_spectrum(model, wave, flux, error, lsf, start, *, offsets0=None, segments=None, order=4, mask=None,
+                 fit_offsets=True, vrad=0.0, max_iterations=20, tol=1e-3, offset_bound=1.0,
+                 model_resolution=40000.0, region=None, label_priors=None):
+    """Fit labels, element offsets and continuum of one spectrum.
+
+    ``wave`` is in the model's air/vacuum convention. ``start`` gives initial labels, for example from a
+    nearest-node search. ``segments`` are the wavelength ranges that share one continuum polynomial (chips). The model is
+    fitted to ``flux`` directly: the continuum coefficients multiply it and are eliminated at each step, so no
+    separate normalization of the data is needed.
+
+    ``label_priors`` is an optional array of (mean, sigma) per label. Mask pixels with mask=False entries or nonpositive errors.
+    """
+    wave, flux, error = (np.asarray(v, float) for v in (wave, flux, error))
+    good = np.isfinite(flux) & np.isfinite(error) & (error > 0)
+    if mask is not None:
+        good &= np.asarray(mask, bool)
+    segments = segments or [(wave[good].min(), wave[good].max())]
+    good &= np.any([(wave >= lo) & (wave <= hi) for lo, hi in segments], axis=0)
+    w = np.where(good, 1 / np.where(good, error, 1), 0.0)
+    matrix = observation_matrix(model.wavelength, wave, lsf, model_resolution, vrad=vrad)
+    design = chebyshev_basis(wave, segments, order)
+    labels = np.asarray(start, float).copy()
+    offsets = np.zeros(len(model.elements)) if offsets0 is None else np.asarray(offsets0, float).copy()
+    span = model.upper - model.lower
+    region = model.region_of(labels) if region is None else region
+    nl, ne = len(labels), len(offsets)
+    use = np.r_[np.ones(nl, bool), np.full(ne, bool(fit_offsets))]
+    prior_w = np.zeros(nl)
+    prior_mean = np.zeros(nl)
+    if label_priors is not None:
+        prior_mean, sig = np.asarray(label_priors, float).T
+        prior_w = np.where(np.isfinite(sig) & (sig > 0), 1 / np.where(sig > 0, sig, 1), 0.0)
+
+    def residual(labels, offsets, want):
+        f, dl, do = model.evaluate(labels, offsets, derivative=True, region=region) if want else (
+            model.evaluate(labels, offsets, region=region), None, None)
+        fo = matrix @ f
+        cont = _solve_continuum(flux, w, fo, design)
+        r = np.where(good, (flux - cont * fo) * w, 0.0)
+        pen = (labels - prior_mean) * prior_w
+        chi2 = (r ** 2).sum() + (pen ** 2).sum()
+        if not want:
+            return chi2, fo, cont
+        jac = np.vstack([matrix @ (d * 1.0) for d in np.vstack([dl, do])])
+        # variation of the continuum with the model is projected out (variable projection)
+        a = design * (fo * w)[:, None]
+        q, _ = np.linalg.qr(a)
+        jw = jac * cont * w
+        jw = jw - (jw @ q) @ q.T
+        return chi2, fo, cont, jw, r, pen
+
+    scale = np.r_[span, np.ones(ne)]
+    lower = np.r_[model.lower, np.full(ne, -offset_bound)]
+    upper = np.r_[model.upper, np.full(ne, offset_bound)]
+    p = np.r_[labels, offsets]
+    chi2, fo, cont, jw, r, pen = residual(p[:nl], p[nl:], True)
+    lam, converged, it = 1e-3, False, 0
+    for it in range(1, max_iterations + 1):
+        jac = (jw * scale[:, None])[use]
+        prior = np.r_[prior_w * span, np.zeros(ne)]                    # priors in scaled units
+        penalty = np.r_[pen * prior_w * span, np.zeros(ne)]
+        hess = jac @ jac.T + np.diag(prior[use] ** 2)
+        grad = jac @ r - penalty[use]
+        accepted = False
+        for _ in range(10):
+            diag = np.diag(hess)
+            step = np.zeros(nl + ne)
+            # drop parameters that are pushed outside their bounds: solve on the free set
+            free = np.ones(use.sum(), bool)
+            for _ in range(3):
+                idx = np.where(free)[0]
+                h = hess[np.ix_(idx, idx)] + lam * np.diag(diag[idx] + 1e-12)
+                s = np.linalg.solve(h, grad[idx])
+                trial = p.copy()
+                full = np.zeros(use.sum())
+                full[idx] = s
+                trial[use] = p[use] + full * scale[use]
+                out = (trial[use] < lower[use]) | (trial[use] > upper[use])
+                if not (out & free).any():
+                    break
+                free &= ~out
+            trial[use] = np.clip(trial[use], lower[use], upper[use])
+            c2 = residual(trial[:nl], trial[nl:], False)[0]
+            if c2 < chi2:
+                accepted = True
+                break
+            lam *= 5
+        if not accepted:
+            converged = True
+            break
+        drop = chi2 - c2
+        p, chi2 = trial, c2
+        lam = max(lam / 5, 1e-8)
+        chi2, fo, cont, jw, r, pen = residual(p[:nl], p[nl:], True)
+        if drop < tol * max(chi2, 1e-12) and drop < 0.05:
+            converged = True
+            break
+    jac = (jw * scale[:, None])[use]
+    cov_small = np.linalg.pinv(jac @ jac.T + np.diag(np.r_[prior_w * span, np.zeros(ne)][use] ** 2))
+    cov = np.zeros((nl + ne, nl + ne))
+    cov[np.ix_(use, use)] = cov_small * np.outer(scale[use], scale[use])
+    err = np.sqrt(np.maximum(np.diag(cov), 0))
+    names = [*model.labels, *model.elements]
+    bound = tuple(n for n, v, lo, hi in zip(names, p, lower, upper) if v <= lo + 1e-9 * (hi - lo) or v >= hi - 1e-9 * (hi - lo))
+    return FitResult(p[:nl], err[:nl], p[nl:], err[nl:], cov, chi2, int(good.sum()), it, converged, bound, cont * fo, cont, good)
+
+
+def absolute_abundances(model, result, alpha_elements=("Mg", "Si", "S", "Ca", "Ti"), metals="M", alpha="alpha"):
+    """[X/H] = metals + (alpha if an alpha element) + offset, with propagated uncertainties."""
+    nl, ne = len(model.labels), len(model.elements)
+    im, ia = model.labels.index(metals), model.labels.index(alpha)
+    out = {}
+    for k, el in enumerate(model.elements):
+        v = np.zeros(nl + ne)
+        v[im] = 1
+        v[nl + k] = 1
+        if el in alpha_elements:
+            v[ia] = 1
+        value = v @ np.r_[result.labels, result.offsets]
+        out[el] = (value, np.sqrt(max(v @ result.covariance @ v, 0)))
+    return out

@@ -21,7 +21,7 @@ Issues = "https://github.com/dnidever/aspcap/issues"
 aspcap = "aspcap.cli:main"
 
 [tool.setuptools]
-packages = ["aspcap"]
+packages = ["aspcap", "aspcap.rbf"]
 
 [tool.setuptools.package-data]
 aspcap = ["data/*.hdr", "data/*.unf", "data/*-weights.json", "data/grid-catalog.json", "data/dr17/*", "data/recipes/*"]
