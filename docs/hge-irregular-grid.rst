@@ -130,8 +130,10 @@ wrong local minimum 264 K too hot; more starting points in that corner are being
 
 With the cubic and quartic terms, the ±0.5 dex set improves modestly: the median worst-pixel model error
 falls from 0.92% to 0.72% and the Na scatter at S/N 100 from 0.071 to 0.043 dex, but Fe, Mg and Si pulls
-stay at 1.5–2. K shows a model error of about 0.025 dex even in noise-free fits, larger than any other
-element; this is under investigation.
+stay at 1.5–2. K showed an error of about 0.025 dex even in noise-free fits. Its only lines
+(15167 and 15173 Å, vacuum) lie about 15 Å from the blue end of the first chip, where a 4th-order
+continuum polynomial is poorly constrained. With a 6th-order polynomial per chip, now the default, the
+noise-free K scatter falls to 0.004 dex and the other elements improve slightly, with unchanged formal errors.
 
 **Co and Nd.** Both were added later with 24,000 response spectra (±0.25 dex at every response node,
 ±0.5 dex at every second node). On 60 new mock stars with all 16 elements offset by up to ±0.4 dex

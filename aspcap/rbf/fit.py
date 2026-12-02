@@ -38,7 +38,7 @@ def _solve_continuum(y, w, f, design):
     return design @ coef
 
 
-def fit_spectrum(model, wave, flux, error, lsf, start, *, offsets0=None, segments=None, order=4, mask=None,
+def fit_spectrum(model, wave, flux, error, lsf, start, *, offsets0=None, segments=None, order=6, mask=None,
                  fit_offsets=True, vrad=0.0, matrix=None, max_iterations=20, tol=1e-3, offset_bound=1.0,
                  model_resolution=40000.0, region=None, label_priors=None):
     """Fit labels, element offsets and continuum of one spectrum.
@@ -164,7 +164,7 @@ def absolute_abundances(model, result, alpha_elements=("Mg", "Si", "S", "Ca", "T
     return out
 
 
-def fit_spec1d(model, spectrum, lsf, start, *, order=4, vrad=0.0, model_resolution=40000.0, **options):
+def fit_spec1d(model, spectrum, lsf, start, *, order=6, vrad=0.0, model_resolution=40000.0, **options):
     """Fit an :class:`aspcap.Spec1D` (any number of orders). One continuum polynomial per order.
 
     ``lsf`` is one LSF for all orders or a sequence with one per order. Air and vacuum wavelengths are converted to the
@@ -205,7 +205,7 @@ class StartLibrary:
         self.model, self.labels = model, np.asarray(labels, float)
         self.spectra = np.array([matrix @ model.evaluate(p) for p in self.labels])
 
-    def best(self, wave, flux, error, *, segments, order=4, mask=None, n=3):
+    def best(self, wave, flux, error, *, segments, order=6, mask=None, n=3):
         """The ``n`` library points of lowest chi-square, each with its own best continuum."""
         wave, flux, error = (np.asarray(v, float) for v in (wave, flux, error))
         good = np.isfinite(flux) & np.isfinite(error) & (error > 0)
@@ -222,7 +222,7 @@ class StartLibrary:
         return self.labels[np.argsort(chi2)[:n]]
 
 
-def fit_blind(model, wave, flux, error, matrix, library, *, segments, order=4, mask=None, n_starts=3, **options):
+def fit_blind(model, wave, flux, error, matrix, library, *, segments, order=6, mask=None, n_starts=3, **options):
     """Labels-only fits from the best library points, then the full fit from the best of them (and from each region)."""
     common = dict(segments=segments, order=order, mask=mask, matrix=matrix)
     first = [fit_spectrum(model, wave, flux, error, None, s, fit_offsets=False, **common, **options)

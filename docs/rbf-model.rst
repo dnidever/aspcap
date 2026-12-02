@@ -113,7 +113,8 @@ Fitting a spectrum
 ------------------
 
 :func:`~aspcap.rbf.fit_spectrum` fits the six labels, all element offsets and the continuum together
-with a bounded Levenberg–Marquardt solver. The continuum is a Chebyshev polynomial per chip that
+with a bounded Levenberg–Marquardt solver. The continuum is a Chebyshev polynomial per chip (6th order by
+default; lower orders bias K, whose lines lie at the blue chip edge) that
 multiplies the model; its coefficients are solved linearly at every step (variable projection), so the
 data need not be normalized first.
 
