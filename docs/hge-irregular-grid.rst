@@ -1,7 +1,7 @@
 HGE Irregular Grid
 ==================
 
-The HGE RBF model (:doc:`rbf-model`) is built from about 370,000 synthetic spectra at irregular
+The HGE RBF model (:doc:`rbf-model`) is built from about 395,000 synthetic spectra at irregular
 nodes covering the HGE cool-giant range. It is a development model: the numbers below are its current
 validation status, and the model will be rebuilt when new atmospheres are adopted.
 
@@ -30,8 +30,9 @@ Core, C/O ≤ 0.54       ~42,000      Scrambled Sobol nodes over the full footpr
 Core, C/O > 0.54       ~17,000      Sobol nodes on the carbon-rich side
 Adaptive core          ~75,000      Placed where leave-out RBF error was largest
 Cool extension         ~21,000      2800–3050 K, logg −0.5 to 1
-Element responses      ~160,000     ±0.25 dex per element at ~3,000 nodes, pairs, all-element tests
+Element responses      ~160,000     ±0.25 dex per element at ~4,000 nodes, pairs, all-element tests
 ±0.5 dex responses     ~56,000      Cubic and quartic response terms
+Co and Nd responses    24,000       Added to the model as a separate response group
 =====================  ===========  ==================================================================
 
 Most nodes are at C/O ≤ 0.54, where most HGE stars lie. Each region of the model is trained only on
@@ -125,8 +126,18 @@ about the truth):
 Pulls are about 1–1.3 for most elements in the first three sets and 1.5–2 for C/O ≥ 1 and the ±0.5 dex
 set, where model error adds to the noise. Na, S, K and V have the largest scatter (weak lines); S is not
 measurable below about 3150 K. One metal-poor, very carbon-rich star (4800 K, [M/H] −1.3) converged to a
-wrong local minimum 264 K too hot; more starting points in that corner are planned. The cubic and
-quartic terms for the ±0.5 dex set are being added.
+wrong local minimum 264 K too hot; more starting points in that corner are being tested.
+
+With the cubic and quartic terms, the ±0.5 dex set improves modestly: the median worst-pixel model error
+falls from 0.92% to 0.72% and the Na scatter at S/N 100 from 0.071 to 0.043 dex, but Fe, Mg and Si pulls
+stay at 1.5–2. K shows a model error of about 0.025 dex even in noise-free fits, larger than any other
+element; this is under investigation.
+
+**Co and Nd.** Both were added later with 24,000 response spectra (±0.25 dex at every response node,
+±0.5 dex at every second node). On 60 new mock stars with all 16 elements offset by up to ±0.4 dex
+(3300–5160 K, C/O ≤ 0.54), the scatter at S/N 100 is 0.027 dex for Co and 0.062 dex for Nd
+(0.011 and 0.024 dex at S/N 300), consistent with their predicted errors. The other elements were
+unaffected (Fe 0.007, Mg 0.011 dex).
 
 Reproducing the build
 ---------------------

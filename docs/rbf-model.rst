@@ -12,7 +12,7 @@ The model has two parts:
 * a **core** spectrum over six labels (C, N, alpha, M, logg, Teff), interpolated with radial basis
   functions (RBF) over the irregular grid nodes;
 * an **element response expansion (ERE)** for individual elements (Na, Mg, Al, Si, S, K, Ca, Ti, V,
-  Cr, Mn, Fe, Ni, Ce in the HGE model). Each element's effect is a polynomial in its offset from the
+  Cr, Mn, Fe, Ni, Ce, Co and Nd in the HGE model). Each element's effect is a polynomial in its offset from the
   abundance pattern implied by the core labels, and every coefficient spectrum is itself RBF-interpolated
   over the core labels.
 
@@ -45,7 +45,7 @@ abundance implied by M, plus alpha for Mg, Si, S, Ca and Ti), the log flux at R 
 * :math:`P_{XY}` are pair (cross) terms from spectra with two elements changed at once.
 
 The coefficient spectra vary slowly with the core labels, so they need far fewer nodes than the
-core: about 3,000 response nodes against about 295,000 core spectra in the HGE model.
+core: about 4,000 response nodes against about 135,000 core nodes in the HGE model.
 
 **Core RBF.** The core is a cubic RBF with a quadratic polynomial tail and tuned per-axis scales
 (:class:`~aspcap.rbf.RBFInterpolator`). The weights are kept in double precision; single
@@ -158,6 +158,11 @@ sum over nodes dominates; it has not yet been optimized.
 Building a model
 ----------------
 
+Elements can be added to an existing model without rebuilding it:
+:meth:`SpectralModel.add_elements <aspcap.rbf.SpectralModel.add_elements>` appends a separate response
+group (quadratic and, optionally, cubic/quartic terms) per region. Co and Nd were added to the HGE model
+this way.
+
 :meth:`SpectralModel.save <aspcap.rbf.SpectralModel.save>` writes ``model.json``,
 ``wavelength.npz`` and one ``region{i}.npz`` per region. Models are built from full-spectrum RBF
 weights with :meth:`PCABlock.from_weights <aspcap.rbf.PCABlock.from_weights>`. The scripts used for
@@ -170,7 +175,7 @@ Reference
    :no-members:
 
 .. autoclass:: aspcap.rbf.SpectralModel
-   :members: evaluate, save, load
+   :members: evaluate, add_elements, save, load
 
 .. autoclass:: aspcap.rbf.PCABlock
    :members: from_weights
