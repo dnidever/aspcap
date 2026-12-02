@@ -126,6 +126,30 @@ class RBFTest(unittest.TestCase):
         ratio = np.log(self.model.evaluate(p, o) / self.model.evaluate(p, o, region=no))
         np.testing.assert_allclose(ratio, 0.06 * 0.05 * np.exp(-0.5 * ((WAVE - 15220) / 5) ** 2), atol=1e-8)
 
+    def test_higher_order_responses(self):
+        """Cubic and quartic terms: zero at +-h, so the quadratic model is unchanged there, and derivatives stay exact."""
+        rng = np.random.default_rng(4)
+        zr = rng.random((120, 6))
+        vals = np.array([np.r_[np.exp(-0.5 * ((WAVE - 15230) / 0.4) ** 2) * (1 + p[0]), -0.5 * np.exp(-0.5 * ((WAVE - 15250) / 0.4) ** 2)][None].repeat(3, 0)
+                         .reshape(6, -1)[:, :len(WAVE)] for p in zr])
+        f = RBFInterpolator.fit(zr, vals.reshape(120, -1), np.ones(6))
+        basis = np.array([np.linalg.svd(vals[:, i], full_matrices=False)[2][:4] for i in range(6)])
+        reg = dict(self.model.regions[0], resp_hi=PCABlock.from_weights(f.nodes, f.weights, np.ones(6), f.center, f.span, basis))
+        m = SpectralModel(WAVE, LABELS, LOWER, UPPER, ELEMENTS, [reg], self.model.pairs, dict(response_step=0.25))
+        p = LOWER + 0.45 * (UPPER - LOWER)
+        for o in ([0.25, -0.25, 0.25], [0, 0, 0]):
+            np.testing.assert_allclose(m.evaluate(p, o), self.model.evaluate(p, o), rtol=1e-10)
+        self.assertGreater(np.abs(m.evaluate(p, [0.5, 0, 0]) / self.model.evaluate(p, [0.5, 0, 0]) - 1).max(), 1e-3)
+        o = np.array([0.4, -0.3, 0.1])
+        _, _, do = m.evaluate(p, o, derivative=True)
+        for k in range(3):
+            e = np.zeros(3)
+            e[k] = 1e-5
+            np.testing.assert_allclose(do[k], (m.evaluate(p, o + e) - m.evaluate(p, o - e)) / 2e-5, atol=1e-6)
+        with tempfile.TemporaryDirectory() as root:
+            m.save(root)
+            np.testing.assert_allclose(SpectralModel.load(root).evaluate(p, o), m.evaluate(p, o), rtol=1e-6)
+
     def test_teff_bins_are_continuous(self):
         z = np.array([.4, .3, .6, .5, .45, 0])
         t = np.arange(4150, 4351, 2.0)

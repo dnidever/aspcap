@@ -135,7 +135,7 @@ class PCABlock:
 class SpectralModel:
     """Normalized high-resolution flux as a function of labels and element offsets.
 
-    ln F = core(labels) + sum_i [R_i dX_i + Q_i dX_i**2 / 2] + sum_pairs P_ij dX_i dX_j
+    ln F = core(labels) + sum_i [R_i dX_i + Q_i dX_i**2 / 2 (+ T_i (dX^3 - h^2 dX)/6 + U_i (dX^4 - h^2 dX^2)/24)] + sum_pairs P_ij dX_i dX_j
 
     ``labels`` are (C, N, alpha, M, logg, Teff) style grid labels, ``offsets`` are dex relative to the abundance
     that the labels imply. The label space can be divided into regions, each a list of overlapping Teff
@@ -200,6 +200,12 @@ class SpectralModel:
         rc, drc = resp.coefficients(z)
         add, dadd = resp.combine(np.concatenate([offsets, 0.5 * offsets ** 2]), rc, drc)
         logf, dlog = logf + add, dlog + dadd
+        hi = region.get("resp_hi")
+        if hi is not None:            # cubic and quartic terms, built to vanish at +-h where the quadratic was measured
+            h = float(self.attrs.get("response_step", 0.25))
+            hc, dhc = hi.coefficients(z)
+            add, dadd = hi.combine(np.concatenate([(offsets ** 3 - h * h * offsets) / 6, (offsets ** 4 - h * h * offsets ** 2) / 24]), hc, dhc)
+            logf, dlog = logf + add, dlog + dadd
         pair = region.get("pair") if self.pairs else None
         if pair is not None:
             pc, dpc = pair.coefficients(z)
@@ -210,6 +216,9 @@ class SpectralModel:
             return flux
         values = resp.values(rc)
         grad_o = values[:ne] + offsets[:, None] * values[ne:]
+        if hi is not None:
+            v = hi.values(hc)
+            grad_o = grad_o + ((3 * offsets ** 2 - h * h) / 6)[:, None] * v[:ne] + ((4 * offsets ** 3 - 2 * h * h * offsets) / 24)[:, None] * v[ne:]
         if pair is not None:
             p = pair.values(pc)
             for q, (a, b) in enumerate(self.pair_index):
@@ -228,10 +237,13 @@ class SpectralModel:
             arrays = r["resp"].arrays("resp")
             if r.get("pair") is not None:
                 arrays.update(r["pair"].arrays("pair"))
+            if r.get("resp_hi") is not None:
+                arrays.update(r["resp_hi"].arrays("resphi"))
             for k, (_, _, core) in enumerate(r["bins"]):
                 arrays.update(core.arrays(f"core{k}"))
             np.savez(path / f"region{i}.npz", **arrays)
             meta["regions"].append(dict(name=r["name"], d_range=[float(x) for x in r["d_range"]], pair=r.get("pair") is not None,
+                                        resp_hi=r.get("resp_hi") is not None,
                                         bins=[[float(b[0]), float(b[1])] for b in r["bins"]]))
         (path / "model.json").write_text(json.dumps(meta, indent=1))
 
@@ -245,6 +257,7 @@ class SpectralModel:
             data = np.load(path / f"region{i}.npz")
             bins = [(lo, hi, PCABlock.from_arrays(data, f"core{k}")) for k, (lo, hi) in enumerate(r["bins"])]
             regions.append(dict(name=r["name"], d_range=r["d_range"], bins=bins, resp=PCABlock.from_arrays(data, "resp"),
-                                pair=PCABlock.from_arrays(data, "pair") if r["pair"] else None))
+                                pair=PCABlock.from_arrays(data, "pair") if r["pair"] else None,
+                                resp_hi=PCABlock.from_arrays(data, "resphi") if r.get("resp_hi") else None))
         return cls(base["wavelength"], meta["labels"], meta["lower"], meta["upper"], meta["elements"], regions,
                    meta["pairs"], meta["attrs"])
