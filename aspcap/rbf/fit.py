@@ -93,8 +93,8 @@ def fit_spectrum(model, wave, flux, error, lsf, start, *, offsets0=None, segment
         return chi2, fo, cont, jw, r, pen
 
     scale = np.r_[span, np.ones(ne)]
-    lower = np.r_[model.lower, np.full(ne, -offset_bound)]
-    upper = np.r_[model.upper, np.full(ne, offset_bound)]
+    lower = np.r_[np.asarray(model.attrs.get("label_min", model.lower), float), np.full(ne, -offset_bound)]
+    upper = np.r_[np.asarray(model.attrs.get("label_max", model.upper), float), np.full(ne, offset_bound)]
     p = np.r_[labels, offsets]
     chi2, fo, cont, jw, r, pen = residual(p[:nl], p[nl:], True)
     lam, converged, it = 1e-3, False, 0
