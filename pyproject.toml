@@ -27,4 +27,4 @@ aspcap = "aspcap.cli:main"
 packages = ["aspcap", "aspcap.rbf"]
 
 [tool.setuptools.package-data]
-aspcap = ["data/*.hdr", "data/*.unf", "data/*-weights.json", "data/grid-catalog.json", "data/dr17/*", "data/recipes/*"]
+aspcap = ["data/*.hdr", "data/*.unf", "data/*-weights.json", "data/grid-catalog.json", "data/rbf-model-catalog.json", "data/dr17/*", "data/recipes/*"]

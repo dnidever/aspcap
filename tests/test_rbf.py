@@ -341,3 +341,43 @@ class RBFTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_catalog_is_pinned(self):
+        from aspcap.rbf import released_models
+        for e in released_models():
+            f = e["file"]
+            self.assertEqual(f["provider"], "google-drive")
+            self.assertEqual(len(f["sha256"]), 64)
+            self.assertIn(f["drive_file_id"], f["url"])
+
+    def test_download_verify_unpack_and_load(self):
+        import hashlib, io, os, tarfile
+        from pathlib import Path
+        from unittest import mock
+        from aspcap.rbf import release
+        model = toy_model(n=200, n_resp=60)
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            model.save(root / "src" / "toy-v1")
+            np.savetxt(root / "src" / "toy-v1" / "start_library.csv", LOWER[None] + 0.5 * (UPPER - LOWER)[None], delimiter=",")
+            tar = root / "toy-v1.tar"
+            with tarfile.open(tar, "w") as t:
+                t.add(root / "src" / "toy-v1", arcname="toy-v1")
+            data = tar.read_bytes()
+            entry = dict(id="toy-v1", directory="toy-v1", file=dict(name="toy-v1.tar", url="u", provider="google-drive", drive_file_id="x",
+                                                                    size=len(data), sha256=hashlib.sha256(data).hexdigest()))
+            with mock.patch.object(release, "released_models", return_value=[entry]), \
+                 mock.patch("aspcap._google_drive.open_file", side_effect=lambda *a, **k: io.BytesIO(data)), \
+                 mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ASPCAP_RBF_MODEL", None)
+                got = release.fetch_model("toy-v1", root / "cache", progress=False)
+                p = LOWER + 0.4 * (UPPER - LOWER)
+                np.testing.assert_allclose(got.evaluate(p), model.evaluate(p), rtol=1e-6)
+                self.assertEqual(got.start_labels.shape, (6,))
+                self.assertEqual(release.model_path("toy-v1", root / "cache"), (root / "cache" / "toy-v1").resolve())   # cached: no download
+                bad = dict(entry, file=dict(entry["file"], sha256="0" * 64))
+                with mock.patch.object(release, "released_models", return_value=[bad]):
+                    with self.assertRaises(ValueError):
+                        release.model_path("toy-v1", root / "cache2", progress=False)

@@ -62,6 +62,22 @@ evaluating the compressed model is the same as compressing the full RBF predicti
 keeps 200 components per core bin, 60 per element and term, and 15 per pair, about 1.2 GB in all.
 See :class:`~aspcap.rbf.PCABlock`.
 
+Getting the model
+-----------------
+
+Released models are listed by :func:`~aspcap.rbf.released_models`. :func:`~aspcap.rbf.fetch_model`
+downloads one from public Google Drive on first use (about 1.6 GB for ``hge-rbf-v0.1``), checks its
+pinned size and SHA-256, unpacks it into ``~/.cache/aspcap/rbf-models`` and loads it; later calls work
+offline. No Google account or extra package is needed. Set ``ASPCAP_RBF_MODEL`` to a model directory to
+use a local copy instead.
+
+.. code-block:: python
+
+   from aspcap.rbf import fetch_model
+
+   model = fetch_model("hge-rbf-v0.1")
+   model.start_labels          # labels for StartLibrary (blind starts), shipped with the model
+
 Evaluating the model
 --------------------
 
@@ -69,7 +85,7 @@ Evaluating the model
 
    from aspcap.rbf import SpectralModel
 
-   model = SpectralModel.load("model_200hc")
+   model = SpectralModel.load("hge-rbf-v0.1")     # a model directory; or use fetch_model
    labels = [0.0, 0.3, 0.1, -0.2, 0.8, 3600.0]          # C, N, alpha, M, logg, Teff
    offsets = {"Mg": 0.2, "Al": -0.1}                       # dex, all others zero
    offs = [offsets.get(e, 0.0) for e in model.elements]
@@ -186,6 +202,12 @@ Reference
    :members: from_weights
 
 .. autoclass:: aspcap.rbf.RBFInterpolator
+
+.. autofunction:: aspcap.rbf.fetch_model
+
+.. autofunction:: aspcap.rbf.model_path
+
+.. autofunction:: aspcap.rbf.released_models
 
 .. autofunction:: aspcap.rbf.fit_spectrum
 
