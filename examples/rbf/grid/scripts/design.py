@@ -1,0 +1,85 @@
+"""Pilot design: ~8.4k full-APOGEE synspec spectra, Teff 3000-3500 K, logg 0-1.5, 6 core labels.
+
+Labels everywhere: (C, N, alpha, M, logg, Teff) = ([C/M], [N/M], [a/M], [M/H], logg, Teff), as in synth.py.
+Box in the chemistry labels = the HGE FERRE grid ranges. C/O~0.95 diagonal excluded: |[C/M]-[a/M]-0.25| < 0.125.
+
+Core nodes (3,072):
+  A  2,048 scrambled-Sobol points uniform in the box (first valid points of the sequence)
+  B  1,024 points from the curvature-warp (Rosenblatt) design restricted to the box (first valid rows)
+Held-out test (512): 256 uniform random + 256 random rows of the warp design not used in B.
+Element responses: 150 response nodes (greedy max-min over core A, box-normalized), 14 elements x +-0.25 dex.
+Quadratic check: 20 of the response nodes x 14 elements x +-0.5 dex.
+Response test: 50 uniform test points with all 14 elements offset uniformly in +-0.4 dex.
+Writes ../design/nodes.csv (unique atmospheres/labels) and ../design/jobs.csv (one row per spectrum).
+"""
+import json
+from pathlib import Path
+import numpy as np
+import pandas as pd
+from scipy.stats import qmc
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE.parent / 'design'
+WARP = HERE.parents[1] / 'node-density-map' / 'design_sobol_rosenblatt.csv'
+LAB = ['C', 'N', 'alpha', 'M', 'logg', 'Teff']
+LO = np.array([-1.5, -0.5, -0.75, -2.5, 0.0, 3000.0])
+HI = np.array([1.0, 2.0, 1.0, 1.0, 1.5, 3500.0])
+ELEMENTS = ['Na', 'Mg', 'Al', 'Si', 'S', 'K', 'Ca', 'Ti', 'V', 'Cr', 'Mn', 'Fe', 'Ni', 'Ce']
+N_A, N_B, N_TU, N_TW, N_RESP, N_QUAD, N_RTEST = 2048, 1024, 256, 256, 150, 20, 50
+H, H2, DMAX = 0.25, 0.5, 0.4
+
+
+def valid(x):
+    return np.abs(x[:, 0] - x[:, 2] - 0.25) >= 0.125
+
+
+def main():
+    OUT.mkdir(exist_ok=True)
+    u = qmc.Sobol(6, scramble=True, seed=20261129).random(8192)
+    xa = LO + u * (HI - LO)
+    xa = xa[valid(xa)][:N_A]
+    w = pd.read_csv(WARP)[LAB].values
+    inb = np.all((w >= LO) & (w <= HI), axis=1) & valid(w)
+    w = w[inb]
+    xb = w[:N_B]
+    rng = np.random.default_rng(7)
+    xt = []
+    while len(xt) < N_TU:
+        p = LO + rng.random(6) * (HI - LO)
+        if valid(p[None])[0]:
+            xt.append(p)
+    xtu = np.array(xt)
+    xtw = w[N_B:][rng.choice(len(w) - N_B, N_TW, replace=False)]
+    nodes = pd.DataFrame(np.vstack([xa, xb, xtu, xtw]), columns=LAB)
+    nodes['set'] = ['coreA'] * N_A + ['coreB'] * N_B + ['testU'] * N_TU + ['testW'] * N_TW
+    nodes['node'] = np.arange(len(nodes))
+    # response nodes: greedy max-min over core A, start nearest the box centre
+    z = (xa - LO) / (HI - LO)
+    resp = [int(np.argmin(np.linalg.norm(z - 0.5, axis=1)))]
+    while len(resp) < N_RESP:
+        d = np.min(np.linalg.norm(z[:, None] - z[resp][None], axis=2), axis=1)
+        resp.append(int(np.argmax(d)))
+    quad = resp[:N_QUAD]   # the first greedy picks are the most spread
+    rtest = list(range(N_A + N_B, N_A + N_B + N_RTEST))   # first 50 uniform test points
+    offs = rng.uniform(-DMAX, DMAX, (N_RTEST, len(ELEMENTS)))
+    jobs = [dict(node=i, kind=nodes.set[i], offsets='') for i in range(len(nodes))]
+    for i in resp:
+        jobs += [dict(node=i, kind='resp', offsets=json.dumps({el: d})) for el in ELEMENTS for d in (-H, H)]
+    for i in quad:
+        jobs += [dict(node=i, kind='quad', offsets=json.dumps({el: d})) for el in ELEMENTS for d in (-H2, H2)]
+    for k, i in enumerate(rtest):
+        jobs.append(dict(node=i, kind='rtest', offsets=json.dumps(dict(zip(ELEMENTS, np.round(offs[k], 4).tolist())))))
+    jobs = pd.DataFrame(jobs)
+    jobs.insert(0, 'job', np.arange(len(jobs)))
+    nodes.to_csv(OUT / 'nodes.csv', index=False, float_format='%.5f')
+    jobs.to_csv(OUT / 'jobs.csv', index=False)
+    (OUT / 'design.json').write_text(json.dumps(dict(
+        labels=LAB, lo=LO.tolist(), hi=HI.tolist(), elements=ELEMENTS, h=H, h2=H2, dmax=DMAX,
+        resp_nodes=resp, quad_nodes=quad, rtest_nodes=rtest, co_band=[0.125, 0.375],
+        counts=jobs.kind.value_counts().to_dict(), n_jobs=len(jobs)), indent=1))
+    print(jobs.kind.value_counts().to_dict(), 'total', len(jobs))
+    print(nodes.groupby('set')[LAB].median())
+
+
+if __name__ == '__main__':
+    main()

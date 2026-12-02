@@ -125,4 +125,9 @@ Record the provenance of the model broadening and the observation's instrumental
 profile. Check compatibility separately for each order or chip, retain masks
 for detector gaps and unusable pixels, and compare model and observed line
 profiles before interpreting an abundance residual as a composition change.
-FERRE already supports internal convolution. Preparing its per-spectrum LSF\ninputs and exposing those controls through this ASPCAP wrapper are future\nextensions to this package.
+FERRE already supports internal convolution. The :doc:`lsf-matching` module now
+prepares the additional broadening kernels, valid-pixel masks and ``LSF=12``
+files for a Gaussian-preconvolved grid. It reads the new apStar LSF table
+without requiring the DRP or Doppler packages. ``Grid.fit`` and ``Pipeline``
+do not yet install those files or masks automatically; callers must explicitly
+configure FERRE and exclude unmatched pixels.

@@ -28,6 +28,10 @@ and the FERRE manual.
 
 Use :doc:`pipeline` to run normalization and both fitting stages together.
 
+An alternative to FERRE is :doc:`rbf-model`: an RBF model built on an irregular synthetic grid,
+with an element response expansion that fits all element abundances together over the full spectrum,
+and the LSF and continuum applied at fit time. See :doc:`hge-irregular-grid` for the HGE model.
+
 The main topic pages are :doc:`grid`, :doc:`lsf`, :doc:`continuum`,
 :doc:`initial-estimates`, :doc:`global-fitting`, and :doc:`element-fitting`.
 
@@ -56,7 +60,10 @@ See :doc:`element-windows` for the formats and legacy readers.
    grid-downloads
    hge-giant-grid
    pca-compression
+   rbf-model
+   hge-irregular-grid
    lsf
+   lsf-matching
    continuum
    initial-estimates
    global-fitting

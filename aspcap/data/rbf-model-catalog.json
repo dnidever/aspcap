@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "hge-rbf-v0.1",
+      "status": "development",
+      "description": "HGE cool-giant RBF model with element response expansion: labels C, N, alpha, M, logg, Teff (2800-5500 K, logg -0.5 to 3); offsets of Na Mg Al Si S K Ca Ti V Cr Mn Fe Ni Ce Co Nd; vacuum, R = 40,000; DR17 line lists, MARCS_v3_2016 atmospheres",
+      "landing_page": "https://drive.google.com/drive/folders/1yxJiEfz0TrDjAUxCtUa11qP4afd_jkmt",
+      "directory": "hge-rbf-v0.1",
+      "file": {
+        "name": "hge-rbf-v0.1.tar",
+        "url": "https://drive.google.com/file/d/1K75QGuXpnUvvt9ItmdTnSUZHfKkv7NDj/view",
+        "provider": "google-drive",
+        "drive_file_id": "1K75QGuXpnUvvt9ItmdTnSUZHfKkv7NDj",
+        "size": 1572069376,
+        "sha256": "f79e81e22656aed7a14a34882acd5a81dd16ebce1b7121118214abe61ca26bc6"
+      }
+    }
+  ]
+}

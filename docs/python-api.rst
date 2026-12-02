@@ -66,3 +66,12 @@ See :doc:`element-windows` for formats and examples.
 .. autofunction:: aspcap.windows.load_windows
 
 .. autofunction:: aspcap.windows.load_legacy_windows
+
+LSF matching
+------------
+
+.. automodule:: aspcap.lsf
+   :members: gaussian_sigma, solve_kernel, derive_kernels, from_apstar, MatchingKernels
+
+See :doc:`lsf-matching` for wavelength requirements, validation masks and FERRE
+export. Native LSF calibration and visit resampling remain in APOGEE DRP.

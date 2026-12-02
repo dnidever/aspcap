@@ -12,6 +12,9 @@ authors = [{name = "David Nidever"}]
 requires-python = ">=3.9"
 dependencies = ["numpy>=1.23", "scipy>=1.9", "ferre>=1.0.4", "f90nml>=1.4.4", "astropy>=5.3"]
 
+[project.optional-dependencies]
+plotting = ["matplotlib>=3.5"]
+
 [project.urls]
 Documentation = "https://aspcap.readthedocs.io/"
 Repository = "https://github.com/dnidever/aspcap"
@@ -21,7 +24,7 @@ Issues = "https://github.com/dnidever/aspcap/issues"
 aspcap = "aspcap.cli:main"
 
 [tool.setuptools]
-packages = ["aspcap"]
+packages = ["aspcap", "aspcap.rbf"]
 
 [tool.setuptools.package-data]
-aspcap = ["data/*.hdr", "data/*.unf", "data/*-weights.json", "data/grid-catalog.json", "data/dr17/*", "data/recipes/*"]
+aspcap = ["data/*.hdr", "data/*.unf", "data/*-weights.json", "data/grid-catalog.json", "data/rbf-model-catalog.json", "data/dr17/*", "data/recipes/*"]

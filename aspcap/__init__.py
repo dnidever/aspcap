@@ -4,13 +4,14 @@ from .abundances import fit_abundance
 from .ferre import Grid
 from .pca import PCABasis
 from .spectrum import Spec1D
-from . import continuum, windows, grids
+from . import continuum, windows, grids, lsf
 from .pipeline import Pipeline, PipelineResult, ElementConfig, ElementFitResult
 
 __all__ = [
     "Grid",
     "PCABasis",
     "grids",
+    "lsf",
     "BatchItem",
     "read_apstar",
     "read_spectrum",
