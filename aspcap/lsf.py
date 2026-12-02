@@ -331,9 +331,10 @@ def derive_kernels(
     domains = domains[np.argsort(domains[:, 0])]
     if len(domains) > 1 and np.any(domains[1:, 0] <= domains[:-1, 1]):
         raise ValueError("Chip domains must be disjoint")
+    margin = options.pop("edge_margin", radius + 1)
     for domain in domains:
-        lo = max(half, int(np.ceil(domain[0] + radius + 1)))
-        hi = min(npix - half - 1, int(np.floor(domain[1] - radius - 1)))
+        lo = max(half, int(np.ceil(domain[0] + margin)))
+        hi = min(npix - half - 1, int(np.floor(domain[1] - margin)))
         if hi < lo:
             continue
         anchors = np.unique(np.r_[np.arange(lo, hi + 1, stride), hi]).astype(int)
@@ -406,8 +407,26 @@ def derive_kernels(
     )
 
 
-def from_apstar(path, *, resolving_power=None, sigma_pixels=None, row=0, **options):
+def _clamp_to_domains(centers, domains):
+    """Move each center to the nearest point of its nearest chip domain."""
+    centers = np.atleast_1d(np.asarray(centers, float))
+    domains = np.asarray(domains, float).reshape(-1, 2)
+    distance = np.maximum(domains[None, :, 0] - centers[:, None], 0) + np.maximum(
+        centers[:, None] - domains[None, :, 1], 0
+    )
+    nearest = np.argmin(distance, axis=1)
+    return np.clip(centers, domains[nearest, 0], domains[nearest, 1])
+
+
+def from_apstar(path, *, resolving_power=None, sigma_pixels=None, row=0,
+                extend_edges=True, **options):
     """Read a new apStar LSF TABLE and match a Gaussian grid on its wavelength scale.
+
+    With ``extend_edges`` (default) kernels are derived right up to each chip
+    domain edge: model lines that fall just beyond the edge, which still
+    contribute flux to edge pixels, are given the LSF at the domain edge.
+    Otherwise pixels within ``profile_radius`` of a domain edge are left
+    without kernels (the previous behaviour).
 
     Select the actual flux row being fitted (row 0 is normally the combined
     spectrum). Old apStar files without the new row-matched LSF TABLE require
@@ -439,7 +458,14 @@ def from_apstar(path, *, resolving_power=None, sigma_pixels=None, row=0, **optio
         if resolving_power is not None
         else float(sigma_pixels)
     )
-    target = lambda centers, offsets: evaluate_lsf_table(table, row, centers, offsets)
+    domains = np.asarray(entry["DOMAINS"], float).reshape(-1, 2)
+    if extend_edges:
+        target = lambda centers, offsets: evaluate_lsf_table(
+            table, row, _clamp_to_domains(centers, domains), offsets
+        )
+        options.setdefault("edge_margin", 0)
+    else:
+        target = lambda centers, offsets: evaluate_lsf_table(table, row, centers, offsets)
     result = derive_kernels(target, npix, entry["DOMAINS"], sigma, **options)
     result.metadata.update(
         apstar=str(path),
@@ -451,5 +477,7 @@ def from_apstar(path, *, resolving_power=None, sigma_pixels=None, row=0, **optio
         resolving_power=resolving_power,
         target_status=str(entry["STATUS"]),
         target_max_error=float(entry["MAXERR"]),
+        target_edge_error=float(entry["EDGEERR"]) if "EDGEERR" in entry.array.names else None,
+        extend_edges=bool(extend_edges),
     )
     return result, wave
