@@ -150,6 +150,27 @@ class RBFTest(unittest.TestCase):
             m.save(root)
             np.testing.assert_allclose(SpectralModel.load(root).evaluate(p, o), m.evaluate(p, o), rtol=1e-6)
 
+    def test_added_elements_match_one_block(self):
+        """Elements added later in their own response block give the same model as one block holding all of them."""
+        reg = self.model.regions[0]
+        r, k = reg["resp"], reg["resp"].basis.shape[1]
+
+        def sub(stacks):
+            cols = np.concatenate([np.arange(i * k, (i + 1) * k) for i in stacks])
+            f = r.rbf
+            return PCABlock(RBFInterpolator(f.nodes, f.weights[:, cols], f.scales, f.center, f.span), r.basis[stacks])
+        first = dict(reg, resp=sub([0, 1, 3, 4]), pair=None)
+        m = SpectralModel(WAVE, LABELS, LOWER, UPPER, ELEMENTS[:2], [first])
+        ref = SpectralModel(WAVE, LABELS, LOWER, UPPER, ELEMENTS, [dict(reg, pair=None)])
+        m.add_elements(ELEMENTS[2:], [dict(resp=sub([2, 5]))])
+        self.assertEqual(m.elements, ELEMENTS)
+        p, o = LOWER + 0.4 * (UPPER - LOWER), np.array([0.2, -0.3, 0.35])
+        for a, b in zip(m.evaluate(p, o, derivative=True), ref.evaluate(p, o, derivative=True)):
+            np.testing.assert_allclose(a, b, rtol=1e-9, atol=1e-12)
+        with tempfile.TemporaryDirectory() as root:
+            m.save(root)
+            np.testing.assert_allclose(SpectralModel.load(root).evaluate(p, o), ref.evaluate(p, o), rtol=1e-9)
+
     def test_teff_bins_are_continuous(self):
         z = np.array([.4, .3, .6, .5, .45, 0])
         t = np.arange(4150, 4351, 2.0)

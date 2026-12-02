@@ -179,6 +179,23 @@ class SpectralModel:
         return w, dw
 
     # ---- evaluation -----------------------------------------------------------------------------
+    @staticmethod
+    def _response_groups(region):
+        """(index of the first element, quadratic block, cubic/quartic block or None) for each group of elements."""
+        out = [(0, region["resp"], region.get("resp_hi"))]
+        for g in region.get("resp_more", ()):
+            out.append((int(g["start"]), g["resp"], g.get("resp_hi")))
+        return out
+
+    def add_elements(self, elements, blocks):
+        """Append elements whose responses were computed separately. ``blocks`` has one dict per region, in order, with
+        "resp" (stacks R then Q of the new elements) and optionally "resp_hi" (T then U)."""
+        start = len(self.elements)
+        for region, b in zip(self.regions, blocks, strict=True):
+            assert b["resp"].basis.shape[0] == 2 * len(elements)
+            region.setdefault("resp_more", []).append(dict(start=start, resp=b["resp"], resp_hi=b.get("resp_hi")))
+        self.elements = tuple(self.elements) + tuple(elements)
+
     def evaluate(self, labels, offsets=None, derivative=False, region=None):
         """Normalized flux; with derivative=True also d(flux)/d(labels) and d(flux)/d(offsets) (label units, dex)."""
         labels = np.asarray(labels, float)
@@ -196,16 +213,20 @@ class SpectralModel:
                 dlog[it] += dw[k] * span[it] * v
         offsets = np.zeros(len(self.elements)) if offsets is None else np.asarray(offsets, float)
         ne = len(self.elements)
-        resp = region["resp"]
-        rc, drc = resp.coefficients(z)
-        add, dadd = resp.combine(np.concatenate([offsets, 0.5 * offsets ** 2]), rc, drc)
-        logf, dlog = logf + add, dlog + dadd
-        hi = region.get("resp_hi")
-        if hi is not None:            # cubic and quartic terms, built to vanish at +-h where the quadratic was measured
-            h = float(self.attrs.get("response_step", 0.25))
-            hc, dhc = hi.coefficients(z)
-            add, dadd = hi.combine(np.concatenate([(offsets ** 3 - h * h * offsets) / 6, (offsets ** 4 - h * h * offsets ** 2) / 24]), hc, dhc)
+        h = float(self.attrs.get("response_step", 0.25))
+        groups = []                   # (first element, response block, cubic/quartic block): elements added later get their own blocks
+        for start, resp, hi in self._response_groups(region):
+            n = resp.basis.shape[0] // 2
+            x = offsets[start:start + n]
+            rc, drc = resp.coefficients(z)
+            add, dadd = resp.combine(np.concatenate([x, 0.5 * x ** 2]), rc, drc)
             logf, dlog = logf + add, dlog + dadd
+            hc = None
+            if hi is not None:        # cubic and quartic terms, built to vanish at +-h where the quadratic was measured
+                hc, dhc = hi.coefficients(z)
+                add, dadd = hi.combine(np.concatenate([(x ** 3 - h * h * x) / 6, (x ** 4 - h * h * x ** 2) / 24]), hc, dhc)
+                logf, dlog = logf + add, dlog + dadd
+            groups.append((start, n, resp, rc, hi, hc))
         pair = region.get("pair") if self.pairs else None
         if pair is not None:
             pc, dpc = pair.coefficients(z)
@@ -214,11 +235,15 @@ class SpectralModel:
         flux = np.exp(logf)
         if not derivative:
             return flux
-        values = resp.values(rc)
-        grad_o = values[:ne] + offsets[:, None] * values[ne:]
-        if hi is not None:
-            v = hi.values(hc)
-            grad_o = grad_o + ((3 * offsets ** 2 - h * h) / 6)[:, None] * v[:ne] + ((4 * offsets ** 3 - 2 * h * h * offsets) / 24)[:, None] * v[ne:]
+        grad_o = np.zeros((ne, len(self.wavelength)))
+        for start, n, resp, rc, hi, hc in groups:
+            x = offsets[start:start + n]
+            values = resp.values(rc)
+            g = values[:n] + x[:, None] * values[n:]
+            if hi is not None:
+                v = hi.values(hc)
+                g = g + ((3 * x ** 2 - h * h) / 6)[:, None] * v[:n] + ((4 * x ** 3 - 2 * h * h * x) / 24)[:, None] * v[n:]
+            grad_o[start:start + n] = g
         if pair is not None:
             p = pair.values(pc)
             for q, (a, b) in enumerate(self.pair_index):
@@ -239,11 +264,17 @@ class SpectralModel:
                 arrays.update(r["pair"].arrays("pair"))
             if r.get("resp_hi") is not None:
                 arrays.update(r["resp_hi"].arrays("resphi"))
+            for j, g in enumerate(r.get("resp_more", ())):
+                arrays.update(g["resp"].arrays(f"respm{j}"))
+                if g.get("resp_hi") is not None:
+                    arrays.update(g["resp_hi"].arrays(f"resphim{j}"))
             for k, (_, _, core) in enumerate(r["bins"]):
                 arrays.update(core.arrays(f"core{k}"))
             np.savez(path / f"region{i}.npz", **arrays)
             meta["regions"].append(dict(name=r["name"], d_range=[float(x) for x in r["d_range"]], pair=r.get("pair") is not None,
                                         resp_hi=r.get("resp_hi") is not None,
+                                        resp_more=[dict(start=int(g["start"]), hi=g.get("resp_hi") is not None)
+                                                   for g in r.get("resp_more", ())],
                                         bins=[[float(b[0]), float(b[1])] for b in r["bins"]]))
         (path / "model.json").write_text(json.dumps(meta, indent=1))
 
@@ -258,6 +289,9 @@ class SpectralModel:
             bins = [(lo, hi, PCABlock.from_arrays(data, f"core{k}")) for k, (lo, hi) in enumerate(r["bins"])]
             regions.append(dict(name=r["name"], d_range=r["d_range"], bins=bins, resp=PCABlock.from_arrays(data, "resp"),
                                 pair=PCABlock.from_arrays(data, "pair") if r["pair"] else None,
-                                resp_hi=PCABlock.from_arrays(data, "resphi") if r.get("resp_hi") else None))
+                                resp_hi=PCABlock.from_arrays(data, "resphi") if r.get("resp_hi") else None,
+                                resp_more=[dict(start=g["start"], resp=PCABlock.from_arrays(data, f"respm{j}"),
+                                                resp_hi=PCABlock.from_arrays(data, f"resphim{j}") if g["hi"] else None)
+                                           for j, g in enumerate(r.get("resp_more", []))]))
         return cls(base["wavelength"], meta["labels"], meta["lower"], meta["upper"], meta["elements"], regions,
                    meta["pairs"], meta["attrs"])

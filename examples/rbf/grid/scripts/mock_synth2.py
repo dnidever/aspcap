@@ -4,7 +4,7 @@ usage: mock_synth.py <out dir> <atm npz from full_atm.py on nodes.csv> <workers>
 import json, os, shutil, sys
 from pathlib import Path
 import numpy as np, pandas as pd
-O = Path(sys.argv[1]); (O / 'design').mkdir(parents=True, exist_ok=True); E = ['Na', 'Mg', 'Al', 'Si', 'S', 'K', 'Ca', 'Ti', 'V', 'Cr', 'Mn', 'Fe', 'Ni', 'Ce']; LAB = ['C', 'N', 'alpha', 'M', 'logg', 'Teff']
+O = Path(sys.argv[1]); (O / 'design').mkdir(parents=True, exist_ok=True); E = os.environ.get('MOCK_EL', 'Na,Mg,Al,Si,S,K,Ca,Ti,V,Cr,Mn,Fe,Ni,Ce').split(','); LAB = ['C', 'N', 'alpha', 'M', 'logg', 'Teff']
 if sys.argv[2] == 'design':
     r = np.random.default_rng(int(os.environ.get("MOCK_SEED", 20261201))); rows = []
     A = json.load(open(Path(__file__).with_name('axes.json'))); cov = np.array(A['teff_logg_coverage']); ax = {a['label']: np.array(a['values']) for a in A['axes']}; T, G = ax['TEFF'], ax['LOGG']; cells = [(T[j], T[j + 1], G[i], G[i + 1]) for i in range(len(G) - 1) for j in range(len(T) - 1) if cov[i:i + 2, j:j + 2].min() == 1]
@@ -18,7 +18,7 @@ if sys.argv[2] == 'design':
         a = r.uniform(-.3, .5); dd = r.uniform(DL, DH); c = a + dd
         if c < -1.45 or c > .98: continue
         rows.append([c, r.uniform(0, .8), a, r.uniform(-1.5, .5), g, t])
-    N = pd.DataFrame(rows, columns=LAB); N['node'] = np.arange(60); N['set'] = 'mock'; N.to_csv(O / 'design/nodes.csv', index=False, float_format='%.5f'); amp = np.array([float(a) for a in os.environ.get("MOCK_AMP", ".4,.2,0").split(",")]).repeat(60 // len(os.environ.get("MOCK_AMP", ".4,.2,0").split(","))); off = r.uniform(-1, 1, (60, 14)) * amp[:, None]
+    N = pd.DataFrame(rows, columns=LAB); N['node'] = np.arange(60); N['set'] = 'mock'; N.to_csv(O / 'design/nodes.csv', index=False, float_format='%.5f'); amp = np.array([float(a) for a in os.environ.get("MOCK_AMP", ".4,.2,0").split(",")]).repeat(60 // len(os.environ.get("MOCK_AMP", ".4,.2,0").split(","))); off = r.uniform(-1, 1, (60, len(E))) * amp[:, None]
     json.dump(dict(E=E, offsets=off.round(4).tolist(), amp=amp.tolist()), open(O / 'design/offsets.json', 'w')); print(N.describe().loc[['min', 'max']]); sys.exit()
 sys.path.insert(0, os.path.join(os.environ['HGE_ROOT'], 'hge/irregular-interp-test/scripts'))
 import synth
