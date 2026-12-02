@@ -191,7 +191,9 @@ class SpectralModel:
         """Append elements whose responses were computed separately. ``blocks`` has one dict per region, in order, with
         "resp" (stacks R then Q of the new elements) and optionally "resp_hi" (T then U)."""
         start = len(self.elements)
-        for region, b in zip(self.regions, blocks, strict=True):
+        if len(blocks) != len(self.regions):
+            raise ValueError("add_elements needs one block per region")
+        for region, b in zip(self.regions, blocks):
             assert b["resp"].basis.shape[0] == 2 * len(elements)
             region.setdefault("resp_more", []).append(dict(start=start, resp=b["resp"], resp_hi=b.get("resp_hi")))
         self.elements = tuple(self.elements) + tuple(elements)
