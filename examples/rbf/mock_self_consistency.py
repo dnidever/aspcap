@@ -1,7 +1,7 @@
 import sys, os, json, glob, time; sys.path[:0] = ['.']
 import numpy as np, pandas as pd; from astropy.io import fits; from scipy import sparse
 from aspcap import lsf as alsf; from aspcap._apstar_lsf import evaluate_lsf_table; from aspcap.airvac import airtovac; from aspcap.rbf import *
-H = os.path.expanduser('~/hge-models/'); R = H + os.environ.get('MOCK', 'mock'); M = SpectralModel.load(H + os.environ.get('MODEL', 'model_200')); OUT = R + '/mock_results_%s.csv' % os.environ.get('MODEL', 'model_200'); ap = '/Users/nidever/Documents/Codex/2026-11-06/hte-needs-an-abundance-wrapper-code-4/outputs/apstar-lsf/filled-sigma-refinement/apStar-one-visit.fits'
+H = os.path.expanduser('~/hge-models/'); R = H + os.environ.get('MOCK', 'mock'); M = SpectralModel.load(H + os.environ.get('MODEL', 'model_200')); OUT = R + '/mock_results_%s.csv' % os.environ.get('MODEL', 'model_200'); ap = os.environ.get('APSTAR_LSF', H + 'mock/apStar-one-visit.fits')
 k, w = alsf.from_apstar(ap, resolving_power=40000); tab = fits.getdata(ap, 'LSF TABLE'); x0, st = np.log10(w[0]), np.log10(w[1] / w[0]); lf = np.arange(np.log10(15120.), np.log10(17000.), 2e-7); fine = 10 ** lf; px = (lf - x0) / st
 # brute-force LSF matrix on the fine grid: rows = apStar pixels; line at fine[j] seen in pixel i (independent of the matching kernels and of R = 40,000)
 fn = H + 'mock/lsfmat.npz'
