@@ -79,9 +79,54 @@ For 60 stars at 3150–5070 K and C/O ≤ 0.54 with element offsets up to ±0.4 
   equals its formal error; no parameter ends on a bound;
 * at S/N 300 the pulls rise to 1.2–3, so model error starts to matter.
 
-With every element offset by ±0.5 dex and only quadratic response terms, the worst-pixel model error
-rises to about 0.9% and the [Fe/H] scatter to 0.013 dex; the cubic and quartic terms are meant to remove
-most of this. Tests at C/O 0.54–1, C/O ≥ 1, 2800–3150 K and the grid edges are in progress.
+Five further sets of 60 mock stars test the rest of the parameter space (S/N 100, robust scatter
+about the truth):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Set
+     - Teff
+     - log g
+     - [Fe/H]
+     - [Mg/H]
+     - Median worst-pixel model error
+   * - Grid edges (log g −0.3 to 3, C/O ≤ 0.54, offsets to ±0.4)
+     - 5 K
+     - 0.016
+     - 0.007
+     - 0.011
+     - 0.22%
+   * - 2800–3150 K
+     - 6 K
+     - 0.016
+     - 0.007
+     - 0.018
+     - 0.74%
+   * - 0.54 < C/O < 1
+     - 11 K
+     - 0.020
+     - 0.008
+     - 0.013
+     - 0.40%
+   * - C/O ≥ 1
+     - 15 K
+     - 0.024
+     - 0.014
+     - 0.017
+     - 0.80%
+   * - All 14 offsets ±0.5 dex (quadratic terms only)
+     - 9 K
+     - 0.033
+     - 0.016
+     - 0.018
+     - 0.92%
+
+Pulls are about 1–1.3 for most elements in the first three sets and 1.5–2 for C/O ≥ 1 and the ±0.5 dex
+set, where model error adds to the noise. Na, S, K and V have the largest scatter (weak lines); S is not
+measurable below about 3150 K. One metal-poor, very carbon-rich star (4800 K, [M/H] −1.3) converged to a
+wrong local minimum 264 K too hot; more starting points in that corner are planned. The cubic and
+quartic terms for the ±0.5 dex set are being added.
 
 Reproducing the build
 ---------------------
