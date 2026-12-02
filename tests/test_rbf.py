@@ -316,6 +316,18 @@ class RBFTest(unittest.TestCase):
         abund = absolute_abundances(self.model, r)
         self.assertEqual(set(abund), set(ELEMENTS))
 
+    def test_running_mean_continuum(self):
+        obs, flux, err, labels, offs = self.simulate()
+        shape = 1 + 0.2 * (obs - 15228) / 50 - 0.1 * ((obs - 15228) / 50) ** 2
+        flux = flux / shape * (1 + 0.01 * (obs - 15228) / 50)     # the running mean is exact only for a nearly flat continuum
+        start = labels + np.array([.1, -.1, .1, .1, .2, 60.0])
+        r = fit_spectrum(self.model, obs, flux, err, GaussianLSF(resolution=22500), start, segments=[(15180, 15275)],
+                         continuum="running", width=30.0, max_iterations=40)
+        self.assertTrue(r.converged)
+        self.assertLess(abs(r.reduced_chi2 - 1), 0.3)
+        self.assertLess(np.abs((r.labels - labels) / r.label_errors).max(), 4.5)
+        self.assertLess(np.abs((r.offsets - offs) / r.offset_errors).max(), 4.5)
+
     def test_fixed_offsets_and_mask(self):
         obs, flux, err, labels, offs = self.simulate()
         mask = np.ones(len(obs), bool)

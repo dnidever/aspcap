@@ -118,6 +118,10 @@ default; lower orders bias K, whose lines lie at the blue chip edge) that
 multiplies the model; its coefficients are solved linearly at every step (variable projection), so the
 data need not be normalized first.
 
+Alternatively, ``continuum="running"`` divides the data and the model each by its own running mean over
+``width`` Å (good pixels only, per chip). On mock stars a 25 Å window performs like the 6th-order polynomial;
+50 Å and wider windows bias K, whose lines lie at the blue chip edge, and 10 Å loses some precision.
+
 .. code-block:: python
 
    from aspcap.rbf import fit_spectrum, absolute_abundances

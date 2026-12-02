@@ -38,15 +38,34 @@ def _solve_continuum(y, w, f, design):
     return design @ coef
 
 
+def running_mean_matrix(wave, good, segments, width):
+    """Sparse operator: mean of the good pixels within +-width/2 Angstrom, computed separately in each segment."""
+    rows, cols, vals = [], [], []
+    for lo, hi in segments:
+        idx = np.flatnonzero(good & (wave >= lo) & (wave <= hi))
+        if not len(idx):
+            continue
+        x = wave[idx]
+        a, b = np.searchsorted(x, x - width / 2), np.searchsorted(x, x + width / 2, side="right")
+        for k in range(len(idx)):
+            n = b[k] - a[k]
+            rows.append(np.full(n, idx[k])); cols.append(idx[a[k]:b[k]]); vals.append(np.full(n, 1.0 / n))
+    n = len(wave)
+    return sparse.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n))
+
+
 def fit_spectrum(model, wave, flux, error, lsf, start, *, offsets0=None, segments=None, order=6, mask=None,
                  fit_offsets=True, vrad=0.0, matrix=None, max_iterations=20, tol=1e-3, offset_bound=1.0,
-                 model_resolution=40000.0, region=None, label_priors=None):
+                 model_resolution=40000.0, region=None, label_priors=None, continuum="polynomial", width=50.0):
     """Fit labels, element offsets and continuum of one spectrum.
 
     ``wave`` is in the model's air/vacuum convention. ``start`` gives initial labels, for example from a
     nearest-node search. ``segments`` are the wavelength ranges that share one continuum polynomial (chips). The model is
     fitted to ``flux`` directly: the continuum coefficients multiply it and are eliminated at each step, so no
     separate normalization of the data is needed.
+
+    ``continuum="running"`` instead divides the data and the model each by its own running mean over ``width`` Angstrom
+    (good pixels only, separately per segment), as FERRE-style running-mean normalization; ``order`` is then unused.
 
     ``label_priors`` is an optional array of (mean, sigma) per label. Mask pixels with mask=False entries or nonpositive errors.
     """
@@ -74,7 +93,32 @@ def fit_spectrum(model, wave, flux, error, lsf, start, *, offsets0=None, segment
         prior_mean, sig = np.asarray(label_priors, float).T
         prior_w = np.where(np.isfinite(sig) & (sig > 0), 1 / np.where(sig > 0, sig, 1), 0.0)
 
+    running = continuum == "running"
+    if running:
+        smooth = running_mean_matrix(wave, good, segments, width)
+        level = smooth @ np.where(good, flux, 0)
+        good &= level > 0
+
+    def residual_running(labels, offsets, want):
+        f, dl, do = model.evaluate(labels, offsets, derivative=True, region=region) if want else (
+            model.evaluate(labels, offsets, region=region), None, None)
+        fo = matrix @ f
+        mo = smooth @ fo
+        ok = good & (mo > 0)
+        cont = np.where(ok, level / np.where(ok, mo, 1), 0.0)          # data / normalized data = model / normalized model
+        r = np.where(ok, (np.where(ok, flux, 0) - cont * fo) * w, 0.0)
+        pen = (labels - prior_mean) * prior_w
+        chi2 = (r ** 2).sum() + (pen ** 2).sum()
+        if not want:
+            return chi2, fo, cont
+        jac = np.vstack([matrix @ (d * 1.0) for d in np.vstack([dl, do])])
+        sj = (smooth @ jac.T).T
+        jw = (jac - fo * sj / np.where(ok, mo, 1)) * cont * w
+        return chi2, fo, cont, np.where(ok, jw, 0.0), r, pen
+
     def residual(labels, offsets, want):
+        if running:
+            return residual_running(labels, offsets, want)
         f, dl, do = model.evaluate(labels, offsets, derivative=True, region=region) if want else (
             model.evaluate(labels, offsets, region=region), None, None)
         fo = matrix @ f
