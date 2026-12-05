@@ -266,11 +266,8 @@ class StartLibrary:
         return self.labels[np.argsort(chi2)[:n]]
 
 
-def fit_blind(model, wave, flux, error, matrix, library, *, segments, order=6, mask=None, n_starts=3, co_band=0.2, **options):
-    """Labels-only fits from the best library points, then the full fit from the best of them (and from each region).
-
-    If the result has C/O within ``co_band`` of 1, a second fit starts on the other side of C/O = 1 (0 turns this off).
-    """
+def fit_blind(model, wave, flux, error, matrix, library, *, segments, order=6, mask=None, n_starts=3, **options):
+    """Labels-only fits from the best library points, then the full fit from the best of them (and from each region)."""
     common = dict(segments=segments, order=order, mask=mask, matrix=matrix)
     first = [fit_spectrum(model, wave, flux, error, None, s, fit_offsets=False, **common, **options)
              for s in library.best(wave, flux, error, segments=segments, order=order, mask=mask, n=n_starts)]
@@ -280,32 +277,4 @@ def fit_blind(model, wave, flux, error, matrix, library, *, segments, order=6, m
     for r in others:
         trial = fit_spectrum(model, wave, flux, error, None, r.labels, **common, **options)
         final = min(final, trial, key=lambda q: q.chi2)
-    # Near C/O = 1 the spectrum changes fast and the model switches region, so a fit can settle on the wrong side.
-    # Refit from a start mirrored to the other side of C/O = 1 and keep the lower chi-square.
-    # Candidates: the final fit and every labels-only fit near C/O = 1, each also mirrored across C/O = 1.
-    starts = []
-    for lab in [final.labels] + [r.labels for r in first]:
-        mirror = _other_side_of_co1(model, lab, co_band)
-        if mirror is not None:
-            if lab is not final.labels:
-                starts.append(np.array(lab, float))
-            starts.append(mirror)
-    for start in starts:
-        probe = fit_spectrum(model, wave, flux, error, None, start, fit_offsets=False, **common, **options)
-        trial = fit_spectrum(model, wave, flux, error, None, probe.labels, **common, **options)
-        final = min(final, trial, key=lambda q: q.chi2)
     return final
-
-
-def _other_side_of_co1(model, labels, band, co_solar=0.54, target=0.12):
-    """Labels moved to C/O = 1 -/+ ``target`` on the other side of C/O = 1, if C/O is within ``band`` of 1; else None."""
-    if not band or "C" not in model.labels or "alpha" not in model.labels:
-        return None
-    ic, ia = model.labels.index("C"), model.labels.index("alpha")
-    co = co_solar * 10 ** (labels[ic] - labels[ia])
-    if abs(co - 1) > band:
-        return None
-    new = np.array(labels, float)
-    new[ic] = labels[ia] + np.log10(((1 + target) if co < 1 else (1 - target)) / co_solar)
-    new[ic] = np.clip(new[ic], model.lower[ic], model.upper[ic])
-    return new
