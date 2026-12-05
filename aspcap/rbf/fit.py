@@ -266,7 +266,7 @@ class StartLibrary:
         return self.labels[np.argsort(chi2)[:n]]
 
 
-def fit_blind(model, wave, flux, error, matrix, library, *, segments, order=6, mask=None, n_starts=3, **options):
+def fit_blind(model, wave, flux, error, matrix, library, *, segments, order=6, mask=None, n_starts=10, **options):
     """Labels-only fits from the best library points, then the full fit from the best of them (and from each region)."""
     common = dict(segments=segments, order=order, mask=mask, matrix=matrix)
     first = [fit_spectrum(model, wave, flux, error, None, s, fit_offsets=False, **common, **options)

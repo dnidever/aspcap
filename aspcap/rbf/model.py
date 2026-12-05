@@ -178,6 +178,34 @@ class SpectralModel:
             w[k + 1], dw[k + 1] = up, dup
         return w, dw
 
+    def _core_coordinates(self, labels, z, coord):
+        """Core-bin coordinates where the [C/M] axis is replaced by u = log10(|C/O - 1| + eps), rescaled to [0, 1].
+
+        ``coord``: kind "co_minus_1" (C/O > 1 side) or "one_minus_co" (C/O < 1 side), eps, umin, urange, co_solar.
+        C/O = co_solar * 10**([C/M] - [alpha/M]). Returns the coordinates and d(coordinates)/d(z).
+        """
+        ic, ia = self.labels.index("C"), self.labels.index("alpha")
+        span = self.upper - self.lower
+        co = coord.get("co_solar", 0.54) * 10 ** (labels[ic] - labels[ia])
+        if coord["kind"] == "co_minus_1":
+            x, dx = co - 1, co * np.log(10)
+        elif coord["kind"] == "one_minus_co":
+            x, dx = 1 - co, -co * np.log(10)
+        else:
+            raise ValueError(f"unknown core coordinate {coord['kind']}")
+        if x < 0:
+            x, dx = 0.0, 0.0
+        f = x + coord["eps"]
+        u = np.log10(f)
+        dudd = dx / (f * np.log(10))                  # d u / d([C/M] - [alpha/M])
+        zc = np.array(z, float)
+        zc[ic] = (u - coord["umin"]) / coord["urange"]
+        jac = np.eye(len(z))
+        jac[ic, :] = 0.0
+        jac[ic, ic] = dudd / coord["urange"] * span[ic]
+        jac[ic, ia] = -dudd / coord["urange"] * span[ia]
+        return zc, jac
+
     # ---- evaluation -----------------------------------------------------------------------------
     @staticmethod
     def _response_groups(region):
@@ -209,7 +237,13 @@ class SpectralModel:
         for k, (_, _, core) in enumerate(region["bins"]):
             if w[k] <= 0 and dw[k] == 0:
                 continue
-            v, g = core.combine(np.ones(1), *core.coefficients(z))
+            coord = (region.get("core_coords") or [None] * len(region["bins"]))[k]
+            if coord is None:
+                v, g = core.combine(np.ones(1), *core.coefficients(z))
+            else:                     # bin interpolated in a C/O coordinate: chain rule back to the normalized labels
+                zc, jac = self._core_coordinates(labels, z, coord)
+                v, g = core.combine(np.ones(1), *core.coefficients(zc))
+                g = jac.T @ g
             logf, dlog = logf + w[k] * v, dlog + w[k] * g
             if dw[k] != 0:
                 dlog[it] += dw[k] * span[it] * v
@@ -278,6 +312,8 @@ class SpectralModel:
                                         resp_more=[dict(start=int(g["start"]), hi=g.get("resp_hi") is not None)
                                                    for g in r.get("resp_more", ())],
                                         bins=[[float(b[0]), float(b[1])] for b in r["bins"]]))
+            if r.get("core_coords") and any(c is not None for c in r["core_coords"]):
+                meta["regions"][-1]["core_coords"] = r["core_coords"]
         (path / "model.json").write_text(json.dumps(meta, indent=1))
 
     @classmethod
@@ -295,5 +331,7 @@ class SpectralModel:
                                 resp_more=[dict(start=g["start"], resp=PCABlock.from_arrays(data, f"respm{j}"),
                                                 resp_hi=PCABlock.from_arrays(data, f"resphim{j}") if g["hi"] else None)
                                            for j, g in enumerate(r.get("resp_more", []))]))
+            if r.get("core_coords"):
+                regions[-1]["core_coords"] = r["core_coords"]
         return cls(base["wavelength"], meta["labels"], meta["lower"], meta["upper"], meta["elements"], regions,
                    meta["pairs"], meta["attrs"])
