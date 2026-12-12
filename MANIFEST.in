@@ -2,5 +2,5 @@ include LICENSE-DOPPLER
 include README.md
 include CHANGELOG.md
 recursive-include docs *.rst *.py *.txt
-recursive-include examples *.py *.dat *.csv *.json *.rst
+recursive-include examples *.py *.dat *.csv *.json *.rst *.fits
 recursive-include tests *.py

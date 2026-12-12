@@ -256,8 +256,31 @@ def main():
         action="store_true",
         help="show remote files and sizes without downloading payloads",
     )
+    check = commands.add_parser(
+        "check", help="check the installation: fit mock or real APOGEE spectra with the RBF model"
+    )
+    which = check.add_subparsers(dest="check_command", required=True)
+    mock = which.add_parser("mock", help="fit mock apStar spectra with known labels and abundances")
+    mock.add_argument("--snr", type=float, default=100.0, help="S/N per pixel (0: no noise), default 100")
+    mock.add_argument("--seed", type=int, default=1, help="random seed, default 1")
+    mock.add_argument("--outdir", type=Path, default=Path("mock-check"), help="for the mock apStar files")
+    mock.add_argument("--plot", action="store_true", help="save a PNG of each fit next to its mock file")
+    real = which.add_parser("real", help="fit a DR17 M67 giant and compare with the reference fit")
+    real.add_argument("--plot", type=Path, help="save a plot of the fit to this file")
+    real.add_argument("--save-reference", type=Path, help=argparse.SUPPRESS)
+    for sub in (mock, real):
+        sub.add_argument("--model", type=Path, help="model directory (default: $ASPCAP_RBF_MODEL)")
     args = parser.parse_args()
     try:
+        if args.command == "check":
+            from .rbf.checks import check_mock, check_real
+            if args.check_command == "mock":
+                result = check_mock(args.model, snr=args.snr, seed=args.seed, outdir=args.outdir, plot=args.plot)
+            else:
+                result = check_real(args.model, plot=args.plot, save_reference=args.save_reference)
+            if not result.passed:
+                parser.exit(1)
+            return
         if args.command == "grids":
             _grid_command(args)
             return

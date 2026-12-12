@@ -249,6 +249,18 @@ class StartLibrary:
         self.model, self.labels = model, np.asarray(labels, float)
         self.spectra = np.array([matrix @ model.evaluate(p) for p in self.labels])
 
+    @classmethod
+    def from_spectra(cls, model, matrix, labels, spectra):
+        """The same library from model-resolution ``spectra`` already evaluated at ``labels``, shape (n, n_model_pixels).
+
+        Evaluating the model is the slow part, and it does not depend on the LSF: keep ``spectra`` and reuse it for
+        every observation matrix.
+        """
+        library = cls.__new__(cls)
+        library.model, library.labels = model, np.asarray(labels, float)
+        library.spectra = np.asarray((matrix @ np.asarray(spectra, float).T).T)
+        return library
+
     def best(self, wave, flux, error, *, segments, order=6, mask=None, n=3):
         """The ``n`` library points of lowest chi-square, each with its own best continuum."""
         wave, flux, error = (np.asarray(v, float) for v in (wave, flux, error))

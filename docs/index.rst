@@ -62,6 +62,7 @@ See :doc:`element-windows` for the formats and legacy readers.
    pca-compression
    rbf-model
    hge-irregular-grid
+   checks
    lsf
    lsf-matching
    continuum
