@@ -4,4 +4,4 @@ __pycache__/
 build/
 dist/
 docs/_build/
-examples/rbf/mock-check/
+mock-check/

@@ -4,8 +4,9 @@
 
 - Add `aspcap.rbf.fit_apstar`: a blind RBF fit of an apStar row, with the LSF from the file's `LSF TABLE`, and
   `StartLibrary.from_spectra` so the start library's model spectra are computed once and reused across stars.
-- Add installation checks, `examples/rbf/check_mock.py` (mock apStar spectra with known labels and abundances)
-  and `examples/rbf/check_real.py` (a DR17 M67 giant against a stored reference fit); see `docs/checks.rst`.
+- Add installation checks: `aspcap check mock` / `aspcap.rbf.check_mock` (mock apStar spectra with known labels
+  and abundances) and `aspcap check real` / `aspcap.rbf.check_real` (a DR17 M67 giant, shipped in
+  `aspcap/data/checks`, against a stored hge-rbf-v0.3 reference fit); see `docs/checks.rst`.
 
 - Add `aspcap.rbf`: a FERRE-free spectral model built on an irregular synthetic grid. A PCA-compressed cubic RBF
   core over six labels plus an RBF-interpolated element response expansion (quadratic, cubic/quartic and pair
