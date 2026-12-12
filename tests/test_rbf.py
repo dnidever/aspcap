@@ -381,3 +381,30 @@ class ReleaseTest(unittest.TestCase):
                 with mock.patch.object(release, "released_models", return_value=[bad]):
                     with self.assertRaises(ValueError):
                         release.model_path("toy-v1", root / "cache2", progress=False)
+
+
+class StartLibraryTest(unittest.TestCase):
+    def test_from_spectra_and_cached_start_library(self):
+        from scipy import sparse
+        from aspcap.rbf import StartLibrary, start_library
+        model = toy_model()
+        rng = np.random.default_rng(3)
+        labels = LOWER + rng.random((6, len(LABELS))) * (UPPER - LOWER)
+        matrix = sparse.random(40, len(WAVE), density=0.05, random_state=4, format="csr")
+        direct = StartLibrary(model, matrix, labels)
+        spectra = np.array([model.evaluate(p) for p in labels])
+        np.testing.assert_allclose(StartLibrary.from_spectra(model, matrix, labels, spectra).spectra, direct.spectra)
+        with self.assertRaises(ValueError):
+            start_library(model, matrix)            # no start_labels on the model
+        model.start_labels = labels
+        first = start_library(model, matrix)
+        np.testing.assert_allclose(first.spectra, direct.spectra)
+        self.assertIs(model._start_spectra, model.__dict__["_start_spectra"])   # kept for the next star
+        np.testing.assert_allclose(start_library(model, matrix).spectra, direct.spectra)
+
+    def test_apstar_matrix_needs_vacuum_model(self):
+        from aspcap.rbf import apstar_matrix
+        model = toy_model()
+        model.attrs["frame"] = "air"
+        with self.assertRaises(ValueError):
+            apstar_matrix(model, "unused.fits")
